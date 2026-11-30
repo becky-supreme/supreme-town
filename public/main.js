@@ -159,7 +159,7 @@ function connect(profile) {
     send({ t: 'join', ...profile, ...(me ? { name: me.name, look: me.look } : {}), ...where });
   };
   ws.onclose = (e) => {
-    if (e.code === 4403) { location.replace('/?slack=expired'); return; } // Slack needs connecting, or the saved connection was rejected
+    if (e.code === 4403) { location.replace('/?slack=expired'); return; } // a connected Slack account was rejected; they can enter again without it
     if (!me) return;
     if (e.code === 4401 || reconnectTries >= 30) { music.stop(); $('lost').style.display = 'flex'; return; } // signed out, or the server is really gone
     reconnectTries++;
@@ -199,6 +199,7 @@ function connect(profile) {
       }
       rebuildObjects();
       updateCount();
+      showSlackEntry();
     } else if (m.t === 'join') {
       players.set(m.player.id, norm({ ...m.player, tx: m.player.x, ty: m.player.y, step: 0 }));
       logChat(null, `${m.player.name} walked in`);
@@ -924,52 +925,77 @@ function showCharacter(user) {
   refreshSlack();
 }
 let slackRefresh = 0;
+let slackState = { available: false, connected: false, skipped: false };
+function showSlackEntry() {
+  const offer = !!(slackState && slackState.available && !slackState.connected);
+  const inTown = !!me;
+  $('btnSlack').hidden = !(offer && inTown);
+  const onDoor = $('join').style.display !== 'none' && $('joinGo').textContent !== 'Save my look';
+  $('slackLater').hidden = !(offer && onDoor && $('slackGate').hidden);
+}
 async function refreshSlack() {
   const ticket = ++slackRefresh;
   const go = $('joinGo');
   const gate = $('slackGate');
-  if (go.textContent === 'Save my look') { go.disabled = false; gate.hidden = true; return; }
+  if (go.textContent === 'Save my look') { go.disabled = false; gate.hidden = true; showSlackEntry(); return; }
   let s;
   try { s = await fetch('/api/slack').then((r) => r.json()); } catch { s = null; }
   if (ticket !== slackRefresh) return;
-  if (go.textContent === 'Save my look') { go.disabled = false; gate.hidden = true; return; }
-  if (!s) {
-    gate.hidden = false;
-    $('slackGateText').textContent = "Couldn't check Slack. Reload the page to try again.";
-    $('slackConnect').hidden = true;
-    go.disabled = true;
+  if (go.textContent === 'Save my look') { go.disabled = false; gate.hidden = true; showSlackEntry(); return; }
+  go.disabled = false;
+  if (!s || !s.available) {
+    slackState = { available: false, connected: false, skipped: false };
+    gate.hidden = true;
+    showSlackEntry();
     return;
   }
-  if (!s.required) { gate.hidden = true; go.disabled = false; return; }
-  gate.hidden = false;
+  slackState = { available: true, connected: !!s.connected, skipped: !!s.skipped };
   $('slackConnect').hidden = !!s.connected;
+  $('slackSkip').hidden = !!s.connected;
+  $('slackSkipNote').hidden = !!s.connected;
   if (s.connected) {
+    gate.hidden = false;
     $('slackGateText').textContent = 'Slack connected. You only have to do this once.';
     $('slackStatus').textContent = slackNote === 'connected' ? 'You can enter Supreme Town.' : '';
     $('slackStatus').className = 'status';
-    go.disabled = false;
+  } else if (s.skipped && slackNote !== 'expired' && slackNote !== 'denied' && slackNote !== 'error') {
+    gate.hidden = true;
   } else {
+    gate.hidden = false;
     $('slackGateText').textContent = slackNote === 'expired'
-      ? 'Connect Slack to enter. If you connected before, that connection needs to be renewed.'
+      ? 'Your Slack connection needs renewing. You can enter without it, or connect again.'
       : slackNote === 'denied'
-        ? 'Slack was not connected. Connect Slack to enter.'
-        : 'Connect Slack to enter. This is once per person, and your status will show you are here.';
+        ? 'Slack was not connected. You can enter anyway, or try again.'
+        : 'Connect Slack if you have it. Your status will show you are here. You can enter without it.';
     $('slackStatus').textContent = slackNote === 'error' ? "That didn't work. Try connecting again." : '';
     $('slackStatus').className = slackNote === 'error' || slackNote === 'denied' ? 'status err' : 'status';
-    go.disabled = true;
   }
+  showSlackEntry();
 }
-$('slackConnect').addEventListener('click', async (e) => {
+async function beginSlackConnect(e) {
+  if (e) e.preventDefault();
   const name = $('joinName').value.trim();
-  store('hq.name', name);
-  store('hq.look', JSON.stringify(look));
-  if (!name) return;
-  e.preventDefault();
-  await Promise.race([
-    fetch('/api/profile', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, look }) }).catch(() => {}),
-    new Promise((r) => setTimeout(r, 1500)),
-  ]);
-  location.href = $('slackConnect').href;
+  if (name) {
+    store('hq.name', name);
+    store('hq.look', JSON.stringify(look));
+    await Promise.race([
+      fetch('/api/profile', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, look }) }).catch(() => {}),
+      new Promise((r) => setTimeout(r, 1500)),
+    ]);
+  }
+  location.href = '/api/slack/connect';
+}
+$('slackConnect').addEventListener('click', beginSlackConnect);
+$('slackLater').addEventListener('click', beginSlackConnect);
+$('btnSlack').addEventListener('click', () => { location.href = '/api/slack/connect'; });
+$('slackSkip').addEventListener('click', async () => {
+  $('slackSkip').disabled = true;
+  try { await fetch('/api/slack/skip', { method: 'POST' }); } catch { /* they can still enter */ }
+  slackState = { ...slackState, skipped: true };
+  $('slackGate').hidden = true;
+  $('joinGo').disabled = false;
+  showSlackEntry();
+  $('slackSkip').disabled = false;
 });
 async function startSignIn() {
   const info = await fetch('/api/me').then((r) => r.json());
@@ -1033,6 +1059,7 @@ $('btnLook').onclick = () => {
   drawPreview();
   $('slackGate').hidden = true;
   $('joinGo').disabled = false;
+  showSlackEntry();
   $('join').style.display = 'flex';
 };
 
@@ -1044,7 +1071,12 @@ $('joinForm').onsubmit = async (e) => {
   if (!name) return;
   store('hq.name', name);
   store('hq.look', JSON.stringify(look));
-  await fetch('/api/profile', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, look }) }).catch(() => {});
+  const saving = [fetch('/api/profile', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, look }) }).catch(() => {})];
+  // Entering without Slack is a skip, so the choice is not shown on the next visit.
+  if (slackState.available && !slackState.connected && !slackState.skipped) {
+    saving.push(fetch('/api/slack/skip', { method: 'POST' }).then((r) => { if (r.ok) slackState.skipped = true; }).catch(() => {}));
+  }
+  await Promise.all(saving);
   $('join').style.display = 'none';
   if (me) { // already in town: just swap the character
     me.name = name; me.look = JSON.parse(JSON.stringify(look));

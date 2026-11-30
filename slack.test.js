@@ -161,7 +161,7 @@ test('missing Slack settings skip the gate and do not call Slack', async () => {
   assert.match(slack.warning(), /Join and leave posts are off/);
   assert.equal(slack.gateRequired(), false);
   const door = await slack.doorState(jake);
-  assert.deepEqual(door, { required: false, connected: false });
+  assert.deepEqual(door, { required: false, available: false, connected: false, skipped: false });
   assert.equal((await slack.admit(null)).ok, true);
   await slack.arrived({ identity: jake, name: 'Jake' });
   await slack.left({ identity: jake, name: 'Jake' });
@@ -195,7 +195,7 @@ test('connect once, remember it, and do not log the token', async () => {
   clean(h.logs);
 });
 
-test('a revoked token is forgotten and blocks entry', async () => {
+test('a revoked token is forgotten and does not block entry', async () => {
   const h = harness();
   const slack = h.make();
   const state = new URL(slack.authorizeUrl(jake)).searchParams.get('state');
@@ -203,9 +203,12 @@ test('a revoked token is forgotten and blocks entry', async () => {
   h.auth = { ok: false, error: 'token_revoked' };
   const again = h.make();
   const door = await again.doorState(jake);
-  assert.equal(door.required, true);
+  assert.equal(door.required, false);
+  assert.equal(door.available, true);
   assert.equal(door.connected, false);
-  assert.equal((await again.admit(jake)).ok, false);
+  assert.equal((await again.admit(jake)).ok, true);
+  await again.arrived({ identity: jake, name: 'Jake' });
+  assert.equal(h.sets().length, 0);
   const raw = fs.readFileSync(path.join(h.dir, 'slack-connections.json'), 'utf8');
   assert.equal(raw.includes(TOKEN), false);
   assert.deepEqual(JSON.parse(raw), {});
@@ -387,11 +390,72 @@ test('SLACK_TOWN_CHANNEL_ID is used as given and is not created again', async ()
   clean(h.logs);
 });
 
-test('the door tells people to connect Slack before they can enter', () => {
+test('someone without Slack is posted by name, with no status and no invite', async () => {
+  const h = harness();
+  const town = h.useTown({ inviteError: 'user_not_found' });
+  const slack = h.make();
+  assert.equal((await slack.admit(jake)).ok, true);
+  assert.deepEqual(await slack.doorState(jake), { required: false, available: true, connected: false, skipped: false });
+  await slack.arrived({ identity: jake, name: 'Guest Jake' });
+  await slack.arrived({ identity: null, name: 'Pat' });
+  assert.deepEqual(h.posts().map((p) => p.text), ['Guest Jake has joined Supreme Town', 'Pat has joined Supreme Town']);
+  assert.equal(h.posts()[0].channel, town.id);
+  assert.equal(h.sets().length, 0);
+  assert.equal(h.invites().length, 0);
+  assert.equal(h.calls.some((c) => /\/users\.profile\.|\/auth\.test$/.test(c.href)), false);
+  slack.left({ identity: jake, name: 'Guest Jake' });
+  slack.left({ identity: null, name: 'Pat' });
+  assert.equal(await h.fire(), true);
+  assert.equal(await h.fire(), true);
+  assert.deepEqual(h.posts().map((p) => p.text), [
+    'Guest Jake has joined Supreme Town',
+    'Pat has joined Supreme Town',
+    'Guest Jake has left Supreme Town',
+    'Pat has left Supreme Town',
+  ]);
+  assert.equal(h.logs.some((l) => /failed|error/i.test(l)), false);
+  clean(h.logs);
+});
+
+test('a skip is remembered for that person and connecting clears it', async () => {
+  const h = harness();
+  const slack = h.make();
+  const other = identityFor({ email: 'other@supremeopti.com' });
+  assert.equal(slack.rememberSkip('not-an-identity'), false);
+  assert.equal(slack.rememberSkip(jake), true);
+  assert.equal(slack.rememberSkip(jake), true);
+  const door = await slack.doorState(jake);
+  assert.equal(door.required, false);
+  assert.equal(door.available, true);
+  assert.equal(door.connected, false);
+  assert.equal(door.skipped, true);
+  assert.equal((await slack.admit(jake)).ok, true);
+  assert.equal((await slack.doorState(other)).skipped, false);
+  const raw = fs.readFileSync(path.join(h.dir, 'slack-skips.json'), 'utf8');
+  assert.equal(raw.includes(TOKEN), false);
+  assert.equal(raw.includes(SECRET), false);
+  const again = h.make();
+  assert.equal((await again.doorState(jake)).skipped, true);
+  assert.equal((await again.doorState(other)).skipped, false);
+  const state = new URL(again.authorizeUrl(jake)).searchParams.get('state');
+  assert.equal((await again.finishConnect({ code: 'abc', state, identity: jake })).ok, true);
+  const after = await again.doorState(jake);
+  assert.equal(after.connected, true);
+  assert.equal(after.skipped, false);
+  assert.equal((await again.doorState(other)).skipped, false);
+  clean(h.logs);
+});
+
+test('Slack is a skippable choice and does not block entry', () => {
   const html = fs.readFileSync(new URL('./public/index.html', import.meta.url), 'utf8');
   const js = fs.readFileSync(new URL('./public/main.js', import.meta.url), 'utf8');
-  assert.match(html, /id="joinGo"[^>]*disabled/);
-  assert.match(html, /Connect Slack to enter/);
+  assert.match(html, /id="slackConnect"[^>]*>Connect Slack</);
+  assert.match(html, /id="slackSkip"[^>]*>Skip for now</);
+  assert.match(html, /Not on Supreme Slack/);
+  assert.match(html, /id="btnSlack"/);
+  assert.match(html, /id="slackLater"/);
+  assert.doesNotMatch(html, /id="joinGo"[^>]*disabled/);
+  assert.match(js, /\/api\/slack\/skip/);
   assert.match(js, /code === 4403/);
-  assert.match(js, /go\.disabled = true/);
+  assert.doesNotMatch(js, /go\.disabled = true/);
 });

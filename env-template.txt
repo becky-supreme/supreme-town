@@ -29,15 +29,16 @@ SESSION_SECRET=
 # On Railway, point this at a volume (for example /data) so they survive redeploys.
 # DATA_DIR=/data
 
-# Slack. Leave these empty and the town still runs: Connect Slack is skipped
-# and nothing is posted. See the Slack section of README.md for the app setup.
+# Slack. Leave these empty and the town still runs: Connect Slack is hidden
+# and nothing is posted. Connecting is optional even when these are set.
+# See the Slack section of README.md for the app setup.
 # Bot token (xoxb-) with chat:write and groups:write. groups:write creates the
 # private #supreme-town channel and invites people. Without it, the town logs
 # missing_scope and keeps working; join and leave posts use the channel below.
 SLACK_BOT_TOKEN=
 # Optional. Private channel id for join and leave posts. Leave empty and the
 # bot creates (or reuses) a private channel named supreme-town, and saves its
-# id in the data folder. People are invited when they connect Slack or enter.
+# id in the data folder. Only people who have connected Slack are invited.
 # SLACK_TOWN_CHANNEL_ID=
 # Fallback channel id (C...) if the private channel cannot be created.
 SLACK_AM_CHANNEL_ID=

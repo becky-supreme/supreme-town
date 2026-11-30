@@ -121,9 +121,9 @@ With no client ID, there are no logins and people just type a name. That is only
 
 ## Slack
 
-While someone is in the town, their Slack status says **In Supreme Town** (office emoji). When they leave, disconnect, or time out, that status is removed only if it is still the one the town set, so a status they chose themselves is left as they set it. If they already had a status, it is put back. A private channel named **supreme-town** gets a plain line, with no @mentions: "Jake has joined Supreme Town" or "Jake has left Supreme Town". If `SLACK_TOWN_CHANNEL_ID` is unset, the bot creates that private channel (or reuses it when the bot is already in it) and saves the id in the data folder. If the channel cannot be created, the account managers' channel is used instead. People are invited in when they connect Slack or enter the town, including everyone already connected the next time the town starts. A refresh, a second tab, or a short drop does not post twice. The town waits about a minute and a half before saying someone has left.
+While someone is in the town, their Slack status says **In Supreme Town** (office emoji). When they leave, disconnect, or time out, that status is removed only if it is still the one the town set, so a status they chose themselves is left as they set it. If they already had a status, it is put back. A private channel named **supreme-town** gets a plain line, with no @mentions: "Jake has joined Supreme Town" or "Jake has left Supreme Town". If `SLACK_TOWN_CHANNEL_ID` is unset, the bot creates that private channel (or reuses it when the bot is already in it) and saves the id in the data folder. If the channel cannot be created, the account managers' channel is used instead. People who have connected Slack are invited in when they connect or enter, including everyone already connected the next time the town starts. A refresh, a second tab, or a short drop does not post twice. The town waits about a minute and a half before saying someone has left.
 
-Connect Slack is required before Enter works. Each person does it once. With Google sign-in, the connection is remembered against their email, on any browser. Without Google sign-in, a long-lived cookie remembers that browser. If Slack later rejects the connection, they are asked again. If the settings below are missing, the server logs a warning, skips the step, and the town still runs.
+Connect Slack is optional. Anyone signed in can enter without it. The first time, the town offers Connect Slack and Skip for now (including when they are not on Supreme Slack). A skip is remembered for that person, on the server, against their email, so they are not asked on every visit. Connect Slack stays available from the town afterwards. People who connect do it once. With Google sign-in, the connection is remembered against their email, on any browser. Without Google sign-in, a long-lived cookie remembers that browser. If Slack later rejects a connection, they can still enter and are asked if they want to connect again. Someone who has not connected does not get a status change. The join and leave lines are still posted under their display name. Only people who have connected Slack are invited into the private channel. If the settings below are missing, the server logs a warning, hides the step, and the town still runs.
 
 Connections are saved in the data folder (`DATA_DIR`, the Railway volume at `/data`), encrypted with the session secret. They survive restarts and redeploys. No separate database.
 
@@ -150,7 +150,7 @@ SLACK_CLIENT_SECRET=...
 SLACK_REDIRECT_URL=https://supreme-town-production.up.railway.app/api/slack/callback
 ```
 
-`SLACK_REDIRECT_URL` has to match the redirect URL in the Slack app exactly. Leave any of them unset and the part that needs them stays off. Each person then opens the town, signs in, and presses **Connect Slack to enter** once.
+`SLACK_REDIRECT_URL` has to match the redirect URL in the Slack app exactly. Leave any of them unset and the part that needs them stays off. Connecting is optional: each person can press **Connect Slack** once, or enter without it.
 
 ## Hosting on Railway
 
