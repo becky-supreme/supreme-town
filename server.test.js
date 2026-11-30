@@ -112,6 +112,32 @@ test('entry gate follows the Slack settings', async () => {
   }
 });
 
+test('privacy policy and homepage are reachable without a session when sign-in is required', async () => {
+  const srv = start(38924, { GOOGLE_CLIENT_ID: 'test-client.apps.googleusercontent.com' });
+  try {
+    const log = await srv.ready;
+    assert.match(log, /Sign-in on/);
+    const privacy = await fetch('http://127.0.0.1:38924/privacy', { redirect: 'manual' });
+    assert.equal(privacy.status, 200);
+    assert.equal(privacy.headers.get('location'), null);
+    assert.match(privacy.headers.get('content-type') || '', /text\/html/);
+    const body = await privacy.text();
+    assert.match(body, /Privacy policy/);
+    assert.match(body, /Last updated: 30 November 2026/);
+    assert.match(body, /becky@supremeopti.com/);
+    const file = await fetch('http://127.0.0.1:38924/privacy.html', { redirect: 'manual' });
+    assert.equal(file.status, 200);
+    const home = await fetch('http://127.0.0.1:38924/', { redirect: 'manual' });
+    assert.equal(home.status, 200);
+    assert.equal(home.headers.get('location'), null);
+    assert.match(await home.text(), /href="\/privacy"/);
+    const gated = await fetch('http://127.0.0.1:38924/api/config', { redirect: 'manual' });
+    assert.equal(gated.status, 401);
+  } finally {
+    await srv.stop();
+  }
+});
+
 test('confetti is shown to someone nearby and then waits', async () => {
   const srv = start(38923, {});
   const sockets = [];

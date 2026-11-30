@@ -686,9 +686,11 @@ const server = http.createServer(async (req, res) => {
       return fs.createReadStream(file).pipe(res);
     }
 
-    // static files
+    // Static files. The homepage and privacy policy stay public even when Google
+    // sign-in is required: the consent screen links to both, and neither is an API.
     let rel = decodeURIComponent(url.pathname);
     if (rel === '/') rel = '/index.html';
+    if (rel === '/privacy') rel = '/privacy.html';
     const file = path.normalize(path.join(PUBLIC, rel));
     if (!file.startsWith(PUBLIC + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
       res.writeHead(404); return res.end('Not found');
