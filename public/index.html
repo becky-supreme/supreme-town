@@ -122,6 +122,8 @@
   #join form, #signin { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 26px; width: min(520px, 100%); max-height: 96vh; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
   #join h1 { margin: 0; font-size: 24px; }
   #join p { margin: 0; color: var(--muted); }
+  #signin .signin-foot { font-size: 12px; text-align: center; }
+  #signin .signin-foot a { color: var(--muted); }
   #join input[type=text] { background: #15122a; border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; font-size: 16px; }
   .ai-look { display: flex; gap: 8px; }
   #panel select, #panel input.field { width: 100%; background: #15122a; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font: inherit; color: inherit; }
@@ -217,6 +219,7 @@
     <p id="signinHint">Your @supremeopti.com account is the suggested one. Any Google account can come in.</p>
     <div id="gbtn"></div>
     <p class="status err" id="signinErr"></p>
+    <p class="signin-foot"><a href="/privacy">Privacy</a></p>
   </div>
   <form id="joinForm" hidden>
     <h1>Supreme Town</h1>
