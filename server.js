@@ -467,6 +467,18 @@ async function handleSlack(req, res, url) {
     json(res, 200, await slack.doorState(slackIdentity(req)));
     return true;
   }
+  if (url.pathname === '/api/slack/skip' && req.method === 'POST') {
+    if (!slack.gateRequired()) { json(res, 200, { ok: true, available: false, skipped: false }); return true; }
+    if (authRequired() && !emailFromRequest(req)) { json(res, 401, { error: 'Sign in first.' }); return true; }
+    let identity = slackIdentity(req);
+    if (!identity) {
+      const did = crypto.randomUUID();
+      res.setHeader('set-cookie', deviceSetCookie(did, seal, secureRequest(req)));
+      identity = identityFor({ deviceId: did });
+    }
+    json(res, 200, { ok: true, skipped: slack.rememberSkip(identity) });
+    return true;
+  }
   if (url.pathname === '/api/slack/connect' && req.method === 'GET') {
     if (!slack.gateRequired()) { res.writeHead(302, { location: '/' }); res.end(); return true; }
     if (authRequired() && !emailFromRequest(req)) { res.writeHead(302, { location: '/' }); res.end(); return true; }
@@ -723,9 +735,10 @@ wss.on('connection', (ws, req) => {
       void (async () => {
         try {
           const who = slackIdentity(req);
-          const gate = await slack.admit(who);
+          // Slack is optional. A saved token is checked so a dead one is
+          // forgotten before arrival; either way they are let in.
+          await slack.admit(who);
           if (!alive || ws.readyState !== 1) return;
-          if (!gate.ok) return ws.close(4403, 'Connect Slack');
           let [sx, sy] = SPAWNS[Math.floor(Math.random() * SPAWNS.length)];
           // Coming back after a dropped connection: carry on from where the server last
           // had you, if that was in the last few minutes. The browser's own idea of where
@@ -905,7 +918,7 @@ server.listen(PORT, () => {
   if (authRequired() && secretIsTemporary) console.log('Could not save a session secret to the data folder: everyone is signed out whenever the server restarts.');
   const slackNote = slack.warning();
   if (slackNote) console.warn(slackNote);
-  else console.log('Slack is on: people connect once, their status shows they are here, and arrivals and departures are posted in Slack.');
+  else console.log('Slack is on: connecting is optional. A connected person\'s status shows they are here, and arrivals and departures are posted in Slack.');
   if (slack.gateRequired() && secretIsTemporary) console.warn('The session secret could not be saved, so Slack connections will not survive a restart.');
   const usesNotion = readBotConfig().some((b) => b.notion?.length);
   if (hasNotion()) {

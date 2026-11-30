@@ -136,7 +136,9 @@
   #join .status { margin: 0; font-size: 13px; }
   #slackGate { border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 8px; background: #15122a; }
   #slackGate[hidden] { display: none !important; }
-  #slackGate a.primary { display: block; text-align: center; text-decoration: none; }
+  #slackGate a.primary, #slackGate button.secondary { display: block; width: 100%; text-align: center; text-decoration: none; }
+  #slackGate button.secondary { background: transparent; border: 1px solid var(--line); border-radius: 10px; padding: 9px 14px; font-weight: 600; }
+  #slackGate button.secondary:hover { background: #2d2752; }
   .maker { display: flex; gap: 14px; align-items: flex-start; }
   .maker canvas { flex: none; width: 150px; height: 190px; background: #15122a; border: 1px solid var(--line); border-radius: 12px; }
   .maker .opts { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
@@ -186,6 +188,7 @@
   <button id="btnMic" title="Turn your microphone on or off">Mic on</button>
   <button id="btnCam" title="Turn your camera on or off">Camera on</button>
   <button id="btnLook" title="Change your character">Change look</button>
+  <button id="btnSlack" hidden title="Connect Slack so your status shows you are here">Connect Slack</button>
   <button id="btnDance" title="Dance (or press V)">Dance</button>
   <button id="btnDecor" title="Add something to the town with AI, like a birthday cake">Decorate</button>
   <button id="btnSound" title="Turn sound effects and music on or off">Sound on</button>
@@ -242,11 +245,14 @@
     <div class="label">Hair colour</div><div class="swatches" id="swHair"></div>
     <div class="label">Skin</div><div class="swatches" id="swSkin"></div>
     <div id="slackGate" hidden>
-      <p id="slackGateText">Connect Slack to enter.</p>
-      <a class="primary" id="slackConnect" href="/api/slack/connect">Connect Slack to enter</a>
+      <p id="slackGateText">Connect Slack if you have it. Your status will show you are here. You can enter without it.</p>
+      <a class="primary" id="slackConnect" href="/api/slack/connect">Connect Slack</a>
+      <button type="button" class="secondary" id="slackSkip">Skip for now</button>
+      <p class="hint-note" id="slackSkipNote">Not on Supreme Slack? Skip this. You can connect later, and your status will not change until you do.</p>
       <p class="status" id="slackStatus"></p>
     </div>
-    <button class="primary" type="submit" id="joinGo" style="margin-top:8px;padding:12px" disabled>Enter Supreme Town</button>
+    <button class="primary" type="submit" id="joinGo" style="margin-top:8px;padding:12px">Enter Supreme Town</button>
+    <button type="button" class="link" id="slackLater" hidden>Connect Slack</button>
     <button type="button" class="link" id="signout" hidden>Sign out</button>
     <p style="font-size:12px">Your browser will ask for your microphone and camera. You can say no and still walk around and chat.</p>
   </form>

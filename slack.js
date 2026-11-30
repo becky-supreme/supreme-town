@@ -1,18 +1,22 @@
 // Slack for Supreme Town.
 //
 // Two separate features, each a no-op when its settings are missing:
-//   - Connect Slack (Sign in with Slack). Each person authorizes once. Their
-//     user token is encrypted and saved in the data directory, which on Railway
-//     is the volume, so it survives restarts and redeploys. While they are in
-//     the town their status says "In Supreme Town". It is put back when they
-//     leave, and only if it is still the status we set.
+//   - Connect Slack (Sign in with Slack). Optional. Anyone can enter without
+//     it. Each person who connects authorizes once. Their user token is
+//     encrypted and saved in the data directory, which on Railway is the
+//     volume, so it survives restarts and redeploys. While they are in the
+//     town their status says "In Supreme Town". It is put back when they
+//     leave, and only if it is still the status we set. A person who has not
+//     connected gets no status change. A skip is remembered per person so the
+//     choice is not shown on every visit.
 //   - A plain message when someone joins or leaves. It goes to a private
 //     #supreme-town channel (created on startup when SLACK_TOWN_CHANNEL_ID is
 //     unset, and remembered in the data folder). If that channel cannot be
 //     created, the account managers' channel is used instead. A refresh, a
 //     second tab, or a dropped connection inside the grace period does not
-//     post again. People are invited into the private channel when they
-//     connect Slack or enter the town.
+//     post again. The line uses the person's display name whether or not they
+//     have connected Slack. Only people who have connected are invited into
+//     the private channel, when they connect or enter the town.
 //
 // Tokens and the client secret are never written to the log.
 
@@ -140,8 +144,10 @@ export function createSlack({
   const connFile = dataDir ? path.join(dataDir, 'slack-connections.json') : null;
   const hereFile = dataDir ? path.join(dataDir, 'slack-presence.json') : null;
   const townFile = dataDir ? path.join(dataDir, 'slack-town-channel.json') : null;
+  const skipFile = dataDir ? path.join(dataDir, 'slack-skips.json') : null;
 
   const connections = new Map(); // identity -> { token, slackUserId, scopes, connectedAt, previousStatus }
+  const skips = new Set(); // identities who chose to enter without Slack
   const visits = new Map(); // identity -> { key, count, name, announced, holding, yielded, leaveTimer, onDead }
   const checked = new Map(); // identity -> timestamp of a good auth.test
   const invited = new Set(); // slack user ids already in the private channel this run
@@ -231,6 +237,27 @@ export function createSlack({
     }
     writeJson(hereFile, out);
   }
+  function saveSkips() {
+    writeJson(skipFile, { ids: [...skips] });
+  }
+  function loadSkips() {
+    const saved = readJson(skipFile);
+    const ids = Array.isArray(saved?.ids) ? saved.ids : [];
+    for (const id of ids) if (validIdentity(id) && !id.startsWith('name:')) skips.add(id);
+  }
+  // Remembered per person (email when they are signed in, otherwise the device
+  // cookie). A later Connect Slack clears it.
+  function rememberSkip(identity) {
+    if (!identity || !validIdentity(identity) || identity.startsWith('name:')) return false;
+    if (skips.has(identity)) return true;
+    skips.add(identity);
+    saveSkips();
+    return true;
+  }
+  function clearSkip(identity) {
+    if (!identity || !skips.delete(identity)) return;
+    saveSkips();
+  }
 
   function load() {
     const saved = readJson(connFile);
@@ -262,6 +289,7 @@ export function createSlack({
       rec.statusTouchedAt = now();
       rec.leaveTimer = setTimer(() => confirmLeave(id).catch(() => note('Slack leave failed (unknown)')), grace);
     }
+    loadSkips();
   }
 
   function visit(key, name) {
@@ -341,6 +369,7 @@ export function createSlack({
     return lines.join(' ');
   }
 
+  // OAuth is configured, so Connect Slack can be offered. Entry does not depend on it.
   function gateRequired() { return oauthReady; }
   function announceConfigured() { return postsReady; }
 
@@ -392,34 +421,43 @@ export function createSlack({
     });
     checked.set(identity, now());
     saveConnections();
+    clearSkip(identity);
     await inviteSlackUser(slackUserId);
     return { ok: true };
   }
 
+  // Never a reason to refuse entry. A dead token is forgotten so the visit
+  // continues with no status change, the same as someone who never connected.
   async function admit(identity) {
-    if (!oauthReady) return { ok: true, skipped: true };
-    if (!identity || !validIdentity(identity) || identity.startsWith('name:')) return { ok: false, reason: 'connect' };
+    if (!oauthReady) return { ok: true, connected: false, skipped: true };
+    if (!identity || !validIdentity(identity) || identity.startsWith('name:')) return { ok: true, connected: false };
     const conn = connections.get(identity);
-    if (!conn?.token) return { ok: false, reason: 'connect' };
+    if (!conn?.token) return { ok: true, connected: false };
     const seen = checked.get(identity);
-    if (seen && now() - seen < CHECK_MS) return { ok: true };
+    if (seen && now() - seen < CHECK_MS) return { ok: true, connected: true };
     const data = await slackApi(conn.token, 'auth.test', { json: {} });
     if (data.ok) {
       checked.set(identity, now());
-      return { ok: true };
+      return { ok: true, connected: true };
     }
     if (isDead(data)) {
       forget(identity);
-      return { ok: false, reason: 'revoked' };
+      return { ok: true, connected: false, reason: 'revoked' };
     }
     slackError('Slack token check failed', data.error);
-    return { ok: true, unverified: true };
+    return { ok: true, connected: true, unverified: true };
   }
 
   async function doorState(identity) {
-    if (!oauthReady) return { required: false, connected: false };
+    if (!oauthReady) return { required: false, available: false, connected: false, skipped: false };
     const result = await admit(identity);
-    return { required: true, connected: !!(result.ok && !result.skipped && connections.get(identity)?.token) };
+    const connected = !!(result.connected && connections.get(identity)?.token);
+    return {
+      required: false,
+      available: true,
+      connected,
+      skipped: !connected && !!(identity && skips.has(identity)),
+    };
   }
 
   async function post(text) {
@@ -471,7 +509,7 @@ export function createSlack({
   // Read the current status before writing. A status we did not set is never overwritten
   // on the way out, and on the way in we keep a copy so it can be put back.
   async function ensureStatus(rec, takeOver) {
-    if (!oauthReady || rec.key.startsWith('name:')) return;
+    if (!oauthReady || rec.key.startsWith('name:') || !connections.get(rec.key)?.token) return;
     const current = await readStatus(rec.key, rec.onDead);
     if (!current || current.dead) return;
     if (isOurs(current)) {
@@ -493,7 +531,7 @@ export function createSlack({
   }
 
   async function clearStatus(rec) {
-    if (!oauthReady || rec.key.startsWith('name:')) return;
+    if (!oauthReady || rec.key.startsWith('name:') || !connections.get(rec.key)?.token) return;
     const current = await readStatus(rec.key, null);
     if (!current || current.dead) return;
     const conn = connections.get(rec.key);
@@ -747,6 +785,7 @@ export function createSlack({
     finishConnect,
     admit,
     doorState,
+    rememberSkip,
     arrived,
     left,
     refresh,

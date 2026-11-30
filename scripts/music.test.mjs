@@ -92,6 +92,21 @@ function freePort() {
   });
 }
 
+function stopServer(server) {
+  return new Promise((resolve) => {
+    let done = false;
+    const remove = () => {
+      if (done) return;
+      done = true;
+      try { fs.rmSync(server.data, { recursive: true, force: true }); } catch { /* already gone */ }
+      resolve();
+    };
+    server.proc.once('exit', remove);
+    if (server.proc.exitCode != null || server.proc.signalCode) return remove();
+    server.proc.kill();
+  });
+}
+
 function startServer(port) {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'hq-music-'));
   const env = { ...process.env, PORT: String(port), DATA_DIR: data };
@@ -158,7 +173,7 @@ function connect(port, name) {
 test('the server lets one person play, then the next after they stop or leave', async (t) => {
   const port = await freePort();
   const server = startServer(port);
-  t.after(() => { server.proc.kill(); fs.rmSync(server.data, { recursive: true, force: true }); });
+  t.after(() => stopServer(server));
   await server.ready;
   const jake = await connect(port, 'Jake');
   const sam = await connect(port, 'Sam');
@@ -206,7 +221,7 @@ test('the server lets one person play, then the next after they stop or leave', 
 test('two people far apart can both play, and walking into earshot stops the one who moved', async (t) => {
   const port = await freePort();
   const server = startServer(port);
-  t.after(() => { server.proc.kill(); fs.rmSync(server.data, { recursive: true, force: true }); });
+  t.after(() => stopServer(server));
   await server.ready;
   const jake = await connect(port, 'Jake');
   const sam = await connect(port, 'Sam');

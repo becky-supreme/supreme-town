@@ -1,6 +1,6 @@
 // The running server, with Slack either unconfigured or configured and no tokens.
-// Proves the gate is real: missing settings still let someone in, and a configured
-// app refuses the websocket until that person has connected.
+// Missing settings still let someone in, and a configured app lets them in
+// without connecting. A skip is remembered for the next visit.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -70,10 +70,13 @@ test('entry gate follows the Slack settings', async () => {
     const log = await plain.ready;
     assert.match(log, /Connect Slack is off/);
     const door = await fetch('http://127.0.0.1:38921/api/slack').then((r) => r.json());
-    assert.deepEqual(door, { required: false, connected: false });
+    assert.deepEqual(door, { required: false, available: false, connected: false, skipped: false });
     const home = await fetch('http://127.0.0.1:38921/api/slack/connect', { redirect: 'manual' });
     assert.equal(home.status, 302);
     assert.equal(home.headers.get('location'), '/');
+    const skipOff = await fetch('http://127.0.0.1:38921/api/slack/skip', { method: 'POST' });
+    assert.equal(skipOff.status, 200);
+    assert.deepEqual(await skipOff.json(), { ok: true, available: false, skipped: false });
     const entered = await join(38921);
     assert.deepEqual(entered, { type: 'init', name: 'Jake' });
   } finally {
@@ -93,7 +96,7 @@ test('entry gate follows the Slack settings', async () => {
     assert.equal(log.includes('xoxb-test'), false);
     assert.equal(log.includes('test-secret'), false);
     const door = await fetch('http://127.0.0.1:38922/api/slack').then((r) => r.json());
-    assert.deepEqual(door, { required: true, connected: false });
+    assert.deepEqual(door, { required: false, available: true, connected: false, skipped: false });
     const connect = await fetch('http://127.0.0.1:38922/api/slack/connect', { redirect: 'manual' });
     assert.equal(connect.status, 302);
     const loc = new URL(connect.headers.get('location'));
@@ -105,10 +108,40 @@ test('entry gate follows the Slack settings', async () => {
     const denied = await fetch('http://127.0.0.1:38922/api/slack/callback?error=access_denied', { redirect: 'manual' });
     assert.equal(denied.status, 302);
     assert.equal(denied.headers.get('location'), '/?slack=denied');
-    const blocked = await join(38922);
-    assert.deepEqual(blocked, { type: 'close', code: 4403 });
+    const entered = await join(38922);
+    assert.deepEqual(entered, { type: 'init', name: 'Jake' });
+    const skip = await fetch('http://127.0.0.1:38922/api/slack/skip', { method: 'POST', redirect: 'manual' });
+    assert.equal(skip.status, 200);
+    assert.deepEqual(await skip.json(), { ok: true, skipped: true });
+    const cookies = typeof skip.headers.getSetCookie === 'function' ? skip.headers.getSetCookie() : [skip.headers.get('set-cookie')];
+    const device = cookies.find((c) => c && c.startsWith('hq_device='));
+    assert.ok(device);
+    const again = await fetch('http://127.0.0.1:38922/api/slack', { headers: { cookie: device.split(';')[0] } }).then((r) => r.json());
+    assert.equal(again.skipped, true);
+    assert.equal(again.connected, false);
+    assert.equal(again.required, false);
+    const stillIn = await join(38922, 'Pat');
+    assert.deepEqual(stillIn, { type: 'init', name: 'Pat' });
   } finally {
     await gated.stop();
+  }
+});
+
+test('a signed-out person is not given a Slack skip, and still cannot join', async () => {
+  const srv = start(38925, {
+    GOOGLE_CLIENT_ID: 'test-client.apps.googleusercontent.com',
+    SLACK_CLIENT_ID: '111.222',
+    SLACK_CLIENT_SECRET: 'test-secret',
+    SLACK_REDIRECT_URL: 'https://supreme-town-production.up.railway.app/api/slack/callback',
+  });
+  try {
+    await srv.ready;
+    const skip = await fetch('http://127.0.0.1:38925/api/slack/skip', { method: 'POST' });
+    assert.equal(skip.status, 401);
+    const blocked = await join(38925);
+    assert.deepEqual(blocked, { type: 'close', code: 4401 });
+  } finally {
+    await srv.stop();
   }
 });
 
