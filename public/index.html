@@ -161,6 +161,11 @@
   #toolbar button.recording { background: var(--danger); border-color: var(--danger); color: #fff; font-variant-numeric: tabular-nums; }
   #recNotice { position: fixed; top: 12px; right: 14px; z-index: 6; display: none; background: var(--danger); color: #fff; padding: 6px 12px; border-radius: 999px; font-weight: 700; max-width: min(360px, 60vw); box-shadow: 0 4px 18px rgba(239,77,90,.45); }
   #reconnecting { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 25; display: none; background: rgba(15,12,30,.9); border: 1px solid var(--line); padding: 7px 16px; border-radius: 999px; font-weight: 600; }
+  #audioHint { position: fixed; top: 52px; left: 14px; z-index: 26; background: rgba(15,12,30,.92); border: 1px solid var(--accent); color: var(--text); padding: 6px 12px; border-radius: 999px; font-weight: 650; }
+  #audioHint[hidden] { display: none !important; }
+  #callDebug { position: fixed; top: 52px; right: 14px; z-index: 27; width: min(380px, calc(100vw - 28px)); max-height: 50vh; overflow: auto; background: rgba(15,12,30,.95); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; font: 12px/1.45 ui-monospace, monospace; white-space: pre-wrap; }
+  #callDebug[hidden] { display: none !important; }
+  .tile.reconnecting { outline: 2px solid #ffb020; }
   #lost { position: fixed; inset: 0; z-index: 30; display: none; align-items: center; justify-content: center; background: rgba(12,10,24,.85); flex-direction: column; gap: 14px; font-size: 16px; }
 
   @media (max-width: 760px) {
@@ -266,6 +271,8 @@
 <div id="toasts" aria-live="polite"></div>
 <div id="following"><span id="followingName"></span><button id="followStop">Stop</button></div>
 <div id="reconnecting">Reconnecting to Supreme Town…</div>
+<div id="audioHint" role="status" hidden>Reconnecting audio…</div>
+<div id="callDebug" hidden></div>
 <div id="lost"><div>Lost the connection to Supreme Town.</div><button class="primary" onclick="location.reload()">Reconnect</button></div>
 
 <script type="module" src="main.js"></script>

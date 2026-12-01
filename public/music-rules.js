@@ -3,6 +3,7 @@
 // everywhere else it fades with distance. Kept here so the server can refuse a
 // second player in that same spot, and so the browser can set the volume.
 import { zoneOf, isShared, hearRadius } from './world.js';
+import { voiceLevel } from './call-health.js';
 
 // Shared rooms are one space each. Open floor and desks are not a room: two
 // people only clash when somebody standing between them could hear both.
@@ -37,12 +38,12 @@ export function inEarshot(a, b, slack = 0) {
 // How loud the music is from here, before the listener's own volume slider.
 // 0 means out of earshot. Matches the fade used for voices.
 export function musicVolume(me, other) {
+  if (!me || !other || !Number.isFinite(me.x) || !Number.isFinite(me.y) || !Number.isFinite(other.x) || !Number.isFinite(other.y)) return 0;
   const za = zoneOf(me.x, me.y), zb = zoneOf(other.x, other.y);
-  if (isShared(za) || isShared(zb)) return za === zb ? 1 : 0;
+  if (isShared(za) || isShared(zb)) return voiceLevel({ shared: true, same: za === zb });
   const radius = Math.min(hearRadius(za), hearRadius(zb));
   const d = Math.hypot(me.x - other.x, me.y - other.y);
-  if (d >= radius + 0.8) return 0;
-  return Math.max(0.08, Math.min(1, 1 - (d - radius * 0.35) / (radius * 0.9)));
+  return voiceLevel({ distance: d, radius });
 }
 
 // Ask the opus codec for stereo and a music bitrate. Voice stays on its own

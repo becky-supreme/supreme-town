@@ -7,8 +7,11 @@
 // video stays on this computer and is never sent. Stopping it would stop the
 // audio too, which is why it is held open until sharing ends.
 import { inEarshot, musicConflict, musicVolume, tuneMusicSdp } from './music-rules.js';
-
-const ICE = [{ urls: 'stun:stun.l.google.com:19302' }];
+import { iceAction } from './media-health.js';
+import {
+  STUN_SERVERS, linkState, mediaHealAction, nextRecoveryDelay, offerGeneration,
+  retryDelayMs, sanitizeIceServers, signalCurrent,
+} from './call-health.js';
 const VOL_KEY = 'hq.musicVol';
 const MUTE_KEY = 'hq.musicMuted';
 const MUSIC_BITRATE = 510000;
@@ -60,6 +63,9 @@ export function createMusic({ send, toast, getMe, getPlayers }) {
   let sharing = false; // we asked the server, or it agreed
   const peers = new Map(); // id -> { pc, audio, queue, ready }
   const retryAt = new Map();
+  const trouble = new Map(); // id -> { gen, recreates }
+  let iceServers = STUN_SERVERS.map((s) => ({ ...s }));
+  const sleepers = new Set();
   let sinkVideo = null;
 
   const style = document.createElement('style');
@@ -157,6 +163,29 @@ export function createMusic({ send, toast, getMe, getPlayers }) {
     } catch { /* ignore */ }
   }
   function signal(to, data) { send({ t: 'music-signal', to, data }); }
+  function currentIce() {
+    const clean = sanitizeIceServers(iceServers);
+    return (clean.length ? clean : STUN_SERVERS).map((s) => ({ ...s }));
+  }
+  function setIceServers(list) {
+    const clean = sanitizeIceServers(list);
+    if (clean.length) iceServers = clean;
+  }
+  function wake(el) {
+    if (!el?.srcObject || typeof el.play !== 'function' || !el.paused) return;
+    const pending = el.play();
+    if (pending?.then) pending.then(() => sleepers.delete(el), () => sleepers.add(el));
+  }
+  function unlock() {
+    for (const el of [...sleepers]) wake(el);
+    for (const peer of peers.values()) wake(peer.audio);
+  }
+  function nextGen(id) {
+    const t = trouble.get(id) || { gen: 0, recreates: 0 };
+    t.gen = (t.gen || 0) + 1;
+    trouble.set(id, t);
+    return t.gen;
+  }
   function support() { return musicCaptureSupport(); }
 
   function closePrompt() { pop.hidden = true; }
@@ -283,16 +312,22 @@ export function createMusic({ send, toast, getMe, getPlayers }) {
     refresh();
   }
 
-  function drop(id) {
+  function drop(id, { forget = false } = {}) {
     const peer = peers.get(id);
-    if (!peer) return;
+    if (!peer) {
+      if (forget) trouble.delete(id);
+      return;
+    }
     peers.delete(id);
+    clearTimeout(peer.recoverTimer);
     try { peer.pc.close(); } catch { /* already closed */ }
     peer.audio.srcObject = null;
     peer.audio.remove();
+    sleepers.delete(peer.audio);
+    if (forget) trouble.delete(id);
   }
   function closeAll() {
-    for (const id of [...peers.keys()]) { signal(id, { bye: true }); drop(id); }
+    for (const id of [...peers.keys()]) { signal(id, { bye: true, gen: peers.get(id)?.gen }); drop(id, { forget: true }); }
   }
 
   async function bumpBitrate(pc) {
@@ -306,31 +341,94 @@ export function createMusic({ send, toast, getMe, getPlayers }) {
     } catch { /* the SDP bitrate still applies */ }
   }
 
-  function ensurePeer(id) {
+  function ensurePeer(id, gen) {
     const existing = peers.get(id);
     if (existing) return existing;
-    const pc = new RTCPeerConnection({ iceServers: ICE });
+    const pc = new RTCPeerConnection({ iceServers: currentIce() });
     const audio = document.createElement('audio');
     audio.autoplay = true;
     audio.playsInline = true;
     audio.dataset.peer = id;
     sink.append(audio);
-    const peer = { pc, audio, queue: [], ready: false };
+    const peer = {
+      pc, audio, queue: [], ready: false, gen: gen != null ? gen : nextGen(id),
+      restartAttempts: 0, downSince: 0, recoverTimer: null, recovering: false, lastActionAt: 0,
+      lastPairRecv: null, lastPairSent: null, stallSince: 0,
+    };
     peers.set(id, peer);
-    pc.onicecandidate = (e) => { if (e.candidate) signal(id, { ice: e.candidate }); };
+    pc.onicecandidate = (e) => { if (e.candidate && peers.get(id) === peer) signal(id, { ice: e.candidate, gen: peer.gen }); };
     pc.ontrack = (e) => {
-      audio.srcObject = e.streams[0] || new MediaStream([e.track]);
+      const stream = e.streams[0] || new MediaStream([e.track]);
+      const prev = audio.srcObject?.getAudioTracks?.()[0] || null;
+      const next = stream.getAudioTracks()[0] || null;
+      if (prev !== next) audio.srcObject = stream;
       applyOne(id);
-      audio.play().catch(() => {});
+      wake(audio);
     };
-    pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'connected') bumpBitrate(pc);
-      if (pc.connectionState === 'failed' && peers.get(id) === peer) {
-        retryAt.set(id, performance.now() + 1500);
-        drop(id);
-      }
-    };
+    const kick = () => considerMusic(id, peer);
+    pc.onconnectionstatechange = () => { if (pc.connectionState === 'connected') bumpBitrate(pc); kick(); };
+    pc.oniceconnectionstatechange = kick;
     return peer;
+  }
+
+  function armMusic(peer, id, ms) {
+    if (peer.recoverTimer) return;
+    peer.recoverTimer = setTimeout(() => {
+      peer.recoverTimer = null;
+      if (peers.get(id) === peer) considerMusic(id, peer);
+    }, ms);
+  }
+  function considerMusic(id, peer) {
+    if (peers.get(id) !== peer) return;
+    const state = linkState(peer.pc.connectionState, peer.pc.iceConnectionState);
+    if (state === 'connected') {
+      clearTimeout(peer.recoverTimer);
+      peer.recoverTimer = null;
+      peer.restartAttempts = 0;
+      peer.downSince = 0;
+      peer.recovering = false;
+      return;
+    }
+    if (!peer.downSince) peer.downSince = Date.now();
+    const action = iceAction(state, Date.now() - peer.downSince, peer.restartAttempts);
+    if (action === 'none') return;
+    if (action === 'wait') { armMusic(peer, id, nextRecoveryDelay('wait')); return; }
+    void recoverMusic(id, peer, action);
+  }
+  async function recoverMusic(id, peer, action) {
+    if (peers.get(id) !== peer || peer.recovering) return;
+    if (peer.lastActionAt && Date.now() - peer.lastActionAt < 500) return;
+    peer.recovering = true;
+    peer.lastActionAt = Date.now();
+    try {
+      if (action === 'recreate' || peer.pc.connectionState === 'closed') {
+        const t = trouble.get(id) || { recreates: 0 };
+        t.recreates = (t.recreates || 0) + 1;
+        trouble.set(id, t);
+        retryAt.set(id, performance.now() + retryDelayMs(t.recreates));
+        signal(id, { bye: true, gen: peer.gen });
+        drop(id);
+        return;
+      }
+      peer.restartAttempts += 1;
+      // Only the person sharing places the offer. The listener asks them to restart.
+      if (!sharing) { signal(id, { restart: true, gen: peer.gen }); return; }
+      await restartMusic(id, peer);
+    } catch (err) {
+      console.warn('music reconnect failed', err);
+      if (peers.get(id) === peer) { retryAt.set(id, performance.now() + 1500); signal(id, { bye: true, gen: peer.gen }); drop(id); }
+    } finally {
+      if (peers.get(id) === peer) { peer.recovering = false; armMusic(peer, id, 1500); }
+    }
+  }
+  async function restartMusic(id, peer) {
+    if (peer.pc.signalingState !== 'stable') return;
+    if (typeof peer.pc.restartIce === 'function') { try { peer.pc.restartIce(); } catch { /* createOffer repeats it */ } }
+    const offer = await peer.pc.createOffer({ iceRestart: true });
+    if (peers.get(id) !== peer) return;
+    await peer.pc.setLocalDescription({ type: 'offer', sdp: tuneMusicSdp(offer.sdp) });
+    if (peers.get(id) !== peer) return;
+    signal(id, { sdp: peer.pc.localDescription, gen: peer.gen });
   }
 
   async function call(id) {
@@ -342,8 +440,10 @@ export function createMusic({ send, toast, getMe, getPlayers }) {
       peer.pc.addTransceiver(audioTrack, { direction: 'sendonly', streams: [stream] });
       await bumpBitrate(peer.pc);
       const offer = await peer.pc.createOffer();
+      if (peers.get(id) !== peer) return;
       await peer.pc.setLocalDescription({ type: 'offer', sdp: tuneMusicSdp(offer.sdp) });
-      signal(id, { sdp: peer.pc.localDescription });
+      if (peers.get(id) !== peer) return;
+      signal(id, { sdp: peer.pc.localDescription, gen: peer.gen });
     } catch (err) {
       console.warn('music offer failed', err);
       retryAt.set(id, performance.now() + 1500);
@@ -358,8 +458,10 @@ export function createMusic({ send, toast, getMe, getPlayers }) {
     if (!me || !other || !peer) return;
     const spatial = musicVolume(me, other);
     const level = userMuted ? 0 : spatial * volume;
-    peer.audio.muted = userMuted || level === 0;
-    peer.audio.volume = Math.max(0, Math.min(1, level));
+    peer.audio.muted = userMuted;
+    const safe = Number.isFinite(level) ? Math.max(0, Math.min(1, level)) : 0;
+    try { peer.audio.volume = safe; } catch { /* ignore a bad volume */ }
+    wake(peer.audio);
   }
   function applyAll() {
     for (const id of peers.keys()) applyOne(id);
@@ -417,7 +519,7 @@ export function createMusic({ send, toast, getMe, getPlayers }) {
     for (const id of [...peers.keys()]) {
       const other = players.get(id);
       const keep = other && !other.meeting && (me.music || other.music) && inEarshot(me, other, 0.8);
-      if (!keep) { signal(id, { bye: true }); drop(id); }
+      if (!keep) { signal(id, { bye: true, gen: peers.get(id)?.gen }); drop(id, { forget: true }); }
     }
     // Only the person sharing places the calls, so the two sides never both offer.
     if (sharing && me.music && audioTrack) {
@@ -430,23 +532,61 @@ export function createMusic({ send, toast, getMe, getPlayers }) {
     refresh();
   }
 
-  async function handleSignal(from, data) {
+  const musicInbound = new Map();
+  function handleSignal(from, data) {
+    const prev = musicInbound.get(from) || Promise.resolve();
+    const job = prev.then(() => onMusicSignal(from, data));
+    musicInbound.set(from, job.then(() => {}, () => {}));
+    return job;
+  }
+  async function onMusicSignal(from, data) {
     const me = getMe();
     const players = getPlayers();
     if (!me || !data) return;
-    if (data.bye) return drop(from);
+    const existing = peers.get(from);
+    if (data.bye) {
+      if (!existing || signalCurrent(existing.gen, data.gen)) drop(from, { forget: true });
+      return;
+    }
+    if (data.restart) {
+      if (existing && sharing && signalCurrent(existing.gen, data.gen)) await recoverMusic(from, existing, 'restart');
+      return;
+    }
     if (data.sdp?.type === 'offer') {
       const other = players.get(from);
-      if (me.meeting || !other?.music || other.meeting || !inEarshot(me, other, 0.8)) return signal(from, { bye: true });
+      if (me.meeting || !other?.music || other.meeting || !inEarshot(me, other, 0.8)) {
+        signal(from, { bye: true, gen: data.gen });
+        return;
+      }
+      const genState = existing ? offerGeneration(existing.gen, data.gen) : 'fresh';
+      if (genState === 'stale') return;
+      if (existing && genState !== 'newer') {
+        // A restart of the music we are already hearing.
+        try {
+          if (existing.pc.signalingState !== 'stable') return;
+          existing.ready = false;
+          await existing.pc.setRemoteDescription(data.sdp);
+          existing.ready = true;
+          for (const c of existing.queue.splice(0)) await existing.pc.addIceCandidate(c).catch(() => {});
+          const answer = await existing.pc.createAnswer();
+          await existing.pc.setLocalDescription({ type: 'answer', sdp: tuneMusicSdp(answer.sdp) });
+          signal(from, { sdp: existing.pc.localDescription, gen: existing.gen });
+        } catch (err) {
+          console.warn('music update failed', err);
+          drop(from);
+        }
+        return;
+      }
       drop(from);
-      const peer = ensurePeer(from);
+      const peer = ensurePeer(from, Number.isInteger(data.gen) ? data.gen : undefined);
+      if (Number.isInteger(data.gen)) { peer.gen = data.gen; const t = trouble.get(from) || {}; t.gen = data.gen; trouble.set(from, t); }
       try {
         await peer.pc.setRemoteDescription(data.sdp);
         peer.ready = true;
-        for (const c of peer.queue) await peer.pc.addIceCandidate(c).catch(() => {});
+        for (const c of peer.queue.splice(0)) await peer.pc.addIceCandidate(c).catch(() => {});
         const answer = await peer.pc.createAnswer();
         await peer.pc.setLocalDescription({ type: 'answer', sdp: tuneMusicSdp(answer.sdp) });
-        signal(from, { sdp: peer.pc.localDescription });
+        signal(from, { sdp: peer.pc.localDescription, gen: peer.gen });
       } catch (err) {
         console.warn('music answer failed', err);
         drop(from);
@@ -454,12 +594,13 @@ export function createMusic({ send, toast, getMe, getPlayers }) {
       return;
     }
     const peer = peers.get(from);
-    if (!peer) return;
+    if (!peer || !signalCurrent(peer.gen, data.gen)) return;
     try {
       if (data.sdp?.type === 'answer') {
+        if (peer.pc.signalingState !== 'have-local-offer') return;
         await peer.pc.setRemoteDescription(data.sdp);
         peer.ready = true;
-        for (const c of peer.queue) await peer.pc.addIceCandidate(c).catch(() => {});
+        for (const c of peer.queue.splice(0)) await peer.pc.addIceCandidate(c).catch(() => {});
       } else if (data.ice) {
         if (peer.ready) await peer.pc.addIceCandidate(data.ice).catch(() => {});
         else peer.queue.push(data.ice);
@@ -514,18 +655,74 @@ export function createMusic({ send, toast, getMe, getPlayers }) {
     persist();
     applyAll();
     refresh();
-    for (const p of peers.values()) p.audio.play?.().catch(() => {});
+    for (const p of peers.values()) wake(p.audio);
   };
   slider.addEventListener('input', () => {
     volume = Number(slider.value) / 100;
     persist();
     applyAll();
-    for (const p of peers.values()) p.audio.play?.().catch(() => {});
+    for (const p of peers.values()) wake(p.audio);
   });
+
+  function musicPairBytes(stats) {
+    let selected = null;
+    for (const row of stats.values()) {
+      if (row.type === 'transport' && row.selectedCandidatePairId) selected = row.selectedCandidatePairId;
+    }
+    let recv = 0, sent = 0, found = false;
+    for (const row of stats.values()) {
+      if (row.type !== 'candidate-pair') continue;
+      if (selected ? row.id !== selected : row.state !== 'succeeded' && !row.nominated) continue;
+      recv += row.bytesReceived || 0;
+      sent += row.bytesSent || 0;
+      found = true;
+    }
+    return found ? { recv, sent } : null;
+  }
+  let polling = false;
+  async function pollMusic() {
+    if (polling) return;
+    polling = true;
+    try {
+      for (const [id, peer] of [...peers]) {
+        if (linkState(peer.pc.connectionState, peer.pc.iceConnectionState) !== 'connected') continue;
+        let bytes = null;
+        try { bytes = musicPairBytes(await peer.pc.getStats()); } catch { continue; }
+        if (!bytes || peers.get(id) !== peer) continue;
+        const now = Date.now();
+        if (peer.lastPairRecv == null) {
+          peer.lastPairRecv = bytes.recv; peer.lastPairSent = bytes.sent; peer.stallSince = now;
+          continue;
+        }
+        if (bytes.recv > peer.lastPairRecv) peer.stallSince = now;
+        const action = mediaHealAction({
+          connectionState: 'connected', pairBytesReceived: bytes.recv, pairBytesSent: bytes.sent,
+          lastPairReceived: peer.lastPairRecv, lastPairSent: peer.lastPairSent,
+          stalledForMs: now - peer.stallSince, attempts: peer.restartAttempts,
+        });
+        peer.lastPairRecv = bytes.recv;
+        peer.lastPairSent = bytes.sent;
+        if ((action === 'restart' || action === 'recreate') && !peer.recovering) {
+          const delay = nextRecoveryDelay(action, peer.restartAttempts);
+          if (!peer.lastActionAt || now - peer.lastActionAt >= delay) void recoverMusic(id, peer, action);
+        }
+      }
+    } finally { polling = false; }
+  }
+  const statsTimer = setInterval(() => { void pollMusic(); }, 2000);
+  if (typeof statsTimer.unref === 'function') statsTimer.unref();
 
   refresh();
   return {
-    handle, update, stop, closeAll, reannounce, closePrompt, refresh,
-    debug: () => ({ sharing: !!(sharing && captured), peers: [...peers.keys()].map((id) => ({ id, state: peers.get(id).pc.connectionState })), volume, muted: userMuted }),
+    handle, update, stop, closeAll, reannounce, closePrompt, refresh, setIceServers, unlock,
+    noteSocketUp() { retryAt.clear(); trouble.clear(); },
+    debug: () => ({
+      sharing: !!(sharing && captured),
+      peers: [...peers.keys()].map((id) => {
+        const peer = peers.get(id);
+        return { id, state: peer.pc.connectionState, ice: peer.pc.iceConnectionState, gen: peer.gen };
+      }),
+      volume, muted: userMuted,
+    }),
   };
 }

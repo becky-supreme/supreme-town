@@ -17,6 +17,8 @@ import { cleanLook, avatarBoxes, sanitiseCharacter } from './public/avatar.js';
 import { hasNotion, readBotSources, pickSections, friendlyNotionError } from './notion.js';
 import { CLIENT_ID, DOMAIN, authRequired, secretIsTemporary, verifyGoogle, sessionCookie, clearCookie, emailFromRequest, createUserStore, atRestSecret, seal, unseal } from './auth.js';
 import { createSlack, identityFor, presenceKey, readDeviceId, deviceSetCookie } from './slack.js';
+import { cleanSignal } from './signal-clean.js';
+import { createIceProvider } from './ice-servers.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3210);
@@ -386,17 +388,7 @@ function canHear(a, b) {
   if (a.status !== 'available' || b.status !== 'available') return false;
   return spatiallyNear(a, b);
 }
-// Only the expected parts of a call set-up message are passed on.
-function cleanSignal(d) {
-  if (!d || typeof d !== 'object') return null;
-  if (d.bye === true) return { bye: true };
-  if (d.restart === true && !d.sdp && !d.ice) return { restart: true };
-  if (d.sdp && (d.sdp.type === 'offer' || d.sdp.type === 'answer') && typeof d.sdp.sdp === 'string' && d.sdp.sdp.length < 60000) return { sdp: { type: d.sdp.type, sdp: d.sdp.sdp } };
-  if (d.ice && typeof d.ice.candidate === 'string' && d.ice.candidate.length < 2000) {
-    return { ice: { candidate: d.ice.candidate, sdpMid: d.ice.sdpMid == null ? null : String(d.ice.sdpMid).slice(0, 40), sdpMLineIndex: Number.isInteger(d.ice.sdpMLineIndex) ? d.ice.sdpMLineIndex : null, usernameFragment: d.ice.usernameFragment == null ? null : String(d.ice.usernameFragment).slice(0, 80) } };
-  }
-  return null;
-}
+const iceProvider = createIceProvider();
 
 // Arcade cabinets: who is playing at each one (up to two people, host first).
 const cabinets = new Map();
@@ -535,6 +527,18 @@ const server = http.createServer(async (req, res) => {
   try {
     // ---- signing in and saved characters ----
     const email = authRequired() ? emailFromRequest(req) : null;
+    if (url.pathname === '/api/ice' && req.method === 'GET') {
+      // Short-lived relay addresses. No-store so a shared cache cannot keep them.
+      try {
+        const iceServers = await iceProvider.getIceServers();
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        return res.end(JSON.stringify({ iceServers }));
+      } catch (err) {
+        console.error('ice servers failed:', err?.message || err);
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        return res.end(JSON.stringify({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }));
+      }
+    }
     if (url.pathname === '/api/me') {
       return json(res, 200, { authRequired: authRequired(), clientId: CLIENT_ID, domain: DOMAIN, user: email ? { email, ...(users.get(email) || {}) } : null });
     }
@@ -913,6 +917,11 @@ beat.unref();
 rebuildSolid();
 server.listen(PORT, () => {
   console.log(`Supreme Town is open at http://localhost:${PORT}`);
+  const turnMode = iceProvider.mode();
+  console.log(turnMode === 'stun-only'
+    ? 'No TURN relay configured: calls use STUN only. Set TURN_URLS or a Cloudflare/Metered key so one-way audio can recover. See README.md.'
+    : `TURN relay on (${turnMode}). Browsers pick up addresses from /api/ice.`);
+  iceProvider.warm().catch(() => {});
   console.log(useOpenRouter() ? `AI features on through OpenRouter (${OPENROUTER_MODEL}).` : hasAI() ? `AI features on (${MODEL}).` : 'No AI key found: desks use the six designs and the bots are asleep. See README.md.');
   console.log(authRequired() ? `Sign-in on: any Google account. The sign-in screen suggests @${DOMAIN}.` : 'No GOOGLE_CLIENT_ID set: running without logins. Fine on your own computer, not for a shared link.');
   if (authRequired() && secretIsTemporary) console.log('Could not save a session secret to the data folder: everyone is signed out whenever the server restarts.');

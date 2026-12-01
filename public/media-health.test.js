@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deviceStillPresent, deviceWarning, iceAction, lossFromTrack } from './media-health.js';
+import { deviceStillPresent, deviceWarning, iceAction, lossFromTrack, shouldReplaceDevice } from './media-health.js';
 
 test('a dead track is a lost mic or camera, and a mute is not', () => {
   assert.equal(lossFromTrack({ kind: 'audio', readyState: 'ended' }), 'mic');
@@ -25,12 +25,22 @@ test('the warning says what disconnected and that a click reconnects it', () => 
   assert.equal(deviceWarning({}), '');
 });
 
-test('a failed call restarts twice, then gives up', () => {
+test('a failed call restarts, then rebuilds itself instead of staying down', () => {
   assert.equal(iceAction('disconnected', 0, 0), 'wait');
-  assert.equal(iceAction('disconnected', 3999, 0), 'wait');
-  assert.equal(iceAction('disconnected', 4000, 0), 'restart');
+  assert.equal(iceAction('disconnected', 1999, 0), 'wait');
+  assert.equal(iceAction('disconnected', 2000, 0), 'restart');
   assert.equal(iceAction('failed', 0, 0), 'restart');
-  assert.equal(iceAction('failed', 0, 1), 'restart');
-  assert.equal(iceAction('failed', 0, 2), 'drop');
-  assert.equal(iceAction('connected', 0, 2), 'none');
+  assert.equal(iceAction('failed', 0, 2), 'restart');
+  assert.equal(iceAction('failed', 0, 3), 'recreate');
+  assert.equal(iceAction('new', 11999, 0), 'wait');
+  assert.equal(iceAction('checking', 12000, 1), 'restart');
+  assert.equal(iceAction('closed', 0, 0), 'recreate');
+  assert.equal(iceAction('connected', 0, 3), 'none');
+});
+
+test('a microphone is replaced only after it has been missing twice', () => {
+  assert.equal(shouldReplaceDevice({ gone: true, strikes: 1 }), false);
+  assert.equal(shouldReplaceDevice({ gone: true, strikes: 2 }), true);
+  assert.equal(shouldReplaceDevice({ gone: true, strikes: 3, inFlight: true }), false);
+  assert.equal(shouldReplaceDevice({ gone: false, strikes: 4 }), false);
 });

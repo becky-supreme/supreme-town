@@ -12,8 +12,11 @@ let musicBus = null; // dance floor music
 let muted = false;
 try { muted = localStorage.getItem('hq.muted') === '1'; } catch { /* private window */ }
 
+export function unlock() {
+  if (ctx?.state === 'suspended') ctx.resume?.().catch(() => {});
+}
 export function start() {
-  if (ctx) { ctx.resume?.(); return; }
+  if (ctx) { unlock(); return; }
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return;
   ctx = new AC();
