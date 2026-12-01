@@ -42,11 +42,28 @@ export function deviceWarning({ micDown = false, camDown = false, cause = 'disco
   return '';
 }
 
-// What a failed or stuck call should do. Two restarts, then give up and let the
-// usual "open a new call" path try again after a short pause.
-export function iceAction(state, disconnectedForMs = 0, attempts = 0) {
-  const stuck = state === 'failed' || (state === 'disconnected' && disconnectedForMs >= 4000);
-  if (stuck) return (attempts || 0) >= 2 ? 'drop' : 'restart';
-  if (state === 'disconnected') return 'wait';
-  return 'none';
+// What a failed or stuck call should do.
+// 'wait' — a short blip, look again shortly.
+// 'restart' — ICE restart on the same peer connection.
+// 'recreate' — that restart did not bring media back; throw the peer connection
+// away and open a new one. This never means "stay silent until they reload".
+// 'closed' is already dead. 'new' / 'checking' / 'connecting' that never finish
+// (no answer, or ICE with nowhere to go) are stuck too.
+export function iceAction(state, downForMs = 0, attempts = 0) {
+  if (state === 'connected' || state === 'completed') return 'none';
+  if (state === 'closed') return 'recreate';
+  const establishing = state === 'new' || state === 'checking' || state === 'connecting';
+  const stuck = state === 'failed'
+    || (state === 'disconnected' && downForMs >= 2000)
+    || (establishing && downForMs >= 12000);
+  if (!stuck) return (state === 'disconnected' || establishing) ? 'wait' : 'none';
+  return (attempts || 0) >= 3 ? 'recreate' : 'restart';
+}
+
+// A devicechange event often fires twice, and the device list can omit the
+// current microphone for one of those checks. Replacing the mic on the first
+// miss restarts echo cancellation and is a common cause of a robotic voice.
+export function shouldReplaceDevice({ gone = false, strikes = 0, inFlight = false } = {}) {
+  if (inFlight || !gone) return false;
+  return (strikes | 0) >= 2;
 }

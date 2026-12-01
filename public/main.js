@@ -8,7 +8,8 @@ import { avatarBoxes, OUTFITS, HAIRSTYLES } from './avatar.js';
 import { createRTC } from './rtc.js';
 import { createMusic } from './music.js';
 import { createArcade } from './arcade.js';
-import { deviceStillPresent, deviceWarning, lossFromTrack } from './media-health.js';
+import { deviceStillPresent, deviceWarning, lossFromTrack, shouldReplaceDevice } from './media-health.js';
+import { MIC_AUDIO } from './call-health.js';
 import { allowThrow, burstDone, confettiCaption, createBurst, pickConfettiTarget, placeBurst } from './confetti.js';
 
 const $ = (id) => document.getElementById(id);
@@ -102,7 +103,12 @@ function findPath(from, isGoal) {
 
 // ---------- networking ----------
 function send(msg) { if (ws?.readyState === 1) ws.send(JSON.stringify(msg)); }
-const rtc = createRTC({ send: (to, data) => send({ t: 'signal', to, data }), container: $('videos'), screens: $('screens') });
+const rtc = createRTC({
+  send: (to, data) => send({ t: 'signal', to, data }),
+  container: $('videos'),
+  screens: $('screens'),
+  onStatus: (on) => { const el = $('audioHint'); if (el) el.hidden = !on; },
+});
 
 // Recording a call to your own computer (see recorder.js). Everyone you can hear
 // sees a Recording sign over your head and a notice while it's going.
@@ -187,8 +193,9 @@ function connect(profile) {
       if (pendingNoMic) { me.micDown = true; me.mediaCause = 'unavailable'; pendingNoMic = false; sendState(); }
       me.rec = recorder.active();
       players.set(me.id, me);
+      rtc.setSelf(me.id);
       if (back && me.rec) sendState();
-      if (back) music.reannounce();
+      if (back) { rtc.noteSocketUp(); music.noteSocketUp(); music.reannounce(); }
       music.update();
       if (!back) {
         cam.x = me.x; cam.y = me.y;
@@ -303,7 +310,12 @@ let pendingNoMic = false;
 let hadMic = false;
 let hadCam = false;
 let mediaFailUntil = 0;
+let mediaBusy = 0;
 let mediaJob = Promise.resolve();
+let micMisses = 0;
+let camMisses = 0;
+let lastAudioOpen = 0;
+let lastVideoOpen = 0;
 const confettiThrows = [];
 let lastConfetti = null;
 const myTile = (() => {
@@ -314,11 +326,14 @@ const myTile = (() => {
   return tile;
 })();
 
+function markSpeech(track) {
+  if (track?.kind !== 'audio') return;
+  try { track.contentHint = 'speech'; } catch { /* older browsers */ }
+}
 async function acquireMedia() {
   if (!navigator.mediaDevices?.getUserMedia) return null; // needs https or localhost
-  const audio = { echoCancellation: true, noiseSuppression: true };
-  try { return await navigator.mediaDevices.getUserMedia({ audio, video: { width: 320, height: 240 } }); } catch { /* try sound only */ }
-  try { return await navigator.mediaDevices.getUserMedia({ audio }); } catch { return null; }
+  try { return await navigator.mediaDevices.getUserMedia({ audio: MIC_AUDIO, video: { width: 320, height: 240 } }); } catch { /* try sound only */ }
+  try { return await navigator.mediaDevices.getUserMedia({ audio: MIC_AUDIO }); } catch { return null; }
 }
 function liveTrack(kind) {
   return localStream?.getTracks().find((t) => t.kind === kind && t.readyState === 'live') || null;
@@ -333,14 +348,27 @@ function markTrack(track) {
     onDeviceLoss({ audio: which === 'mic', video: which === 'camera' });
   });
 }
+function stopLeftoverTracks(previous, next) {
+  if (!previous || previous === next) return;
+  for (const t of previous.getTracks()) {
+    if (next?.getTracks().includes(t)) continue;
+    t.__hqIgnoreEnd = true;
+    try { t.stop(); } catch { /* already ended */ }
+  }
+}
 function adoptStream(stream) {
   if (!stream) return;
+  const previous = localStream;
   localStream = stream;
   for (const t of stream.getTracks()) {
+    markSpeech(t);
     markTrack(t);
     if (t.kind === 'audio') hadMic = true;
     if (t.kind === 'video') hadCam = true;
   }
+  stopLeftoverTracks(previous, stream);
+  if (liveTrack('audio')) lastAudioOpen = Date.now();
+  if (liveTrack('video')) lastVideoOpen = Date.now();
   if (liveTrack('audio') && me) { me.micDown = false; me.mediaCause = ''; }
   rtc.setLocalStream(stream);
   const preview = myTile.querySelector('video');
@@ -359,6 +387,7 @@ function installTrack(kind, track) {
     try { old.stop(); } catch { /* already ended */ }
   }
   localStream.addTrack(track);
+  markSpeech(track);
   markTrack(track);
   if (kind === 'audio') hadMic = true;
   else hadCam = true;
@@ -386,25 +415,60 @@ function onDeviceLoss({ audio = false, video = false }) {
   if (me) { applyMedia(); sendState(); }
   reacquire({ audio, video });
 }
+function enqueueMedia(fn) {
+  const run = mediaJob.then(async () => {
+    mediaBusy++;
+    try { return await fn(); }
+    finally { mediaBusy--; }
+  });
+  mediaJob = run.then(() => {}, (err) => console.warn('media failed', err));
+  return run;
+}
 function reacquire(which, manual = false) {
-  mediaJob = mediaJob.then(() => reacquireOnce(which, manual)).catch((err) => console.warn('reconnect failed', err));
-  return mediaJob;
+  return enqueueMedia(() => reacquireOnce(which, manual));
 }
 async function reacquireOnce({ audio = false, video = false }, manual) {
-  if (!audio && !video) return false;
+  let wantAudio = !!audio, wantVideo = !!video;
+  // Opening the microphone again while the last one is still live makes echo
+  // cancellation restart on top of itself, which is what sounds robotic.
+  if (!manual && wantAudio && Date.now() - lastAudioOpen < 3000) {
+    if (!liveTrack('audio')) setTimeout(() => { if (!liveTrack('audio') && !me?.meeting) reacquire({ audio: true }); }, 3100);
+    wantAudio = false;
+  }
+  if (!manual && wantVideo && Date.now() - lastVideoOpen < 3000) {
+    if (!liveTrack('video')) setTimeout(() => { if (!liveTrack('video') && !me?.meeting) reacquire({ video: true }); }, 3100);
+    wantVideo = false;
+  }
+  if (!wantAudio && !wantVideo) {
+    if (liveTrack('audio') && me) { me.micDown = false; me.mediaCause = ''; }
+    if (liveTrack('video') && me) me.camDown = false;
+    refreshDeviceWarning();
+    if (me) { applyMedia(); sendState(); }
+    return false;
+  }
   if (!manual && mediaFailUntil > Date.now()) { refreshDeviceWarning(); return false; }
   if (me?.meeting) return false;
   if (!navigator.mediaDevices?.getUserMedia) {
     if (me) {
       if (audio) { me.micDown = true; me.mediaCause = 'unavailable'; }
       if (video) me.camDown = true;
-    } else if (audio) pendingNoMic = true;
+    } else if (wantAudio) pendingNoMic = true;
     refreshDeviceWarning();
     return false;
   }
   let ok = true;
-  if (audio) ok = await takeDevice('audio') && ok;
-  if (video) ok = await takeDevice('video') && ok;
+  mediaBusy++;
+  try {
+    if (wantAudio) {
+      ok = await takeDevice('audio') && ok;
+      if (ok) lastAudioOpen = Date.now();
+    }
+    if (wantVideo) {
+      const got = await takeDevice('video');
+      ok = got && ok;
+      if (got) lastVideoOpen = Date.now();
+    }
+  } finally { mediaBusy--; }
   mediaFailUntil = ok ? 0 : Date.now() + 4000;
   refreshDeviceWarning();
   if (me) { applyMedia(); sendState(); }
@@ -412,7 +476,7 @@ async function reacquireOnce({ audio = false, video = false }, manual) {
 }
 async function takeDevice(kind) {
   const constraints = kind === 'audio'
-    ? { audio: { echoCancellation: true, noiseSuppression: true } }
+    ? { audio: MIC_AUDIO }
     : { video: { width: 320, height: 240 } };
   try {
     const stream = await navigator.mediaDevices.getUserMedia(constraints);
@@ -436,14 +500,18 @@ async function takeDevice(kind) {
   }
 }
 async function checkDevices() {
-  if (!localStream || me?.meeting || !navigator.mediaDevices?.enumerateDevices) return;
+  if (mediaBusy || !localStream || me?.meeting || !navigator.mediaDevices?.enumerateDevices) return;
   let devices = [];
   try { devices = await navigator.mediaDevices.enumerateDevices(); } catch { return; }
   const audio = liveTrack('audio');
   const video = liveTrack('video');
   const micGone = !!audio && !deviceStillPresent(audio.getSettings?.().deviceId, devices.filter((d) => d.kind === 'audioinput'));
   const camGone = !!video && !deviceStillPresent(video.getSettings?.().deviceId, devices.filter((d) => d.kind === 'videoinput'));
-  if (micGone || camGone) onDeviceLoss({ audio: micGone, video: camGone });
+  micMisses = micGone ? micMisses + 1 : 0;
+  camMisses = camGone ? camMisses + 1 : 0;
+  const replaceMic = shouldReplaceDevice({ gone: micGone, strikes: micMisses, inFlight: mediaBusy > 0 });
+  const replaceCam = shouldReplaceDevice({ gone: camGone, strikes: camMisses, inFlight: mediaBusy > 0 });
+  if (replaceMic || replaceCam) onDeviceLoss({ audio: replaceMic, video: replaceCam });
 }
 let deviceTimer = 0;
 navigator.mediaDevices?.addEventListener?.('devicechange', () => {
@@ -457,7 +525,8 @@ function applyMedia() {
   const hasCam = !!liveTrack('video');
   localStream?.getAudioTracks().forEach((t) => { t.enabled = !me.muted; });
   localStream?.getVideoTracks().forEach((t) => { t.enabled = !me.camOff; });
-  myTile.querySelector('video').srcObject = localStream;
+  const preview = myTile.querySelector('video');
+  if (preview.srcObject !== localStream) preview.srcObject = localStream;
   myTile.classList.toggle('novideo', !hasCam || me.camOff);
   myTile.querySelector('.initial').textContent = (me.name || '?')[0].toUpperCase();
   myTile.querySelector('.initial').style.background = me.look.shirt;
@@ -701,6 +770,42 @@ function toast(text, actions = [], ms = 6000) {
 // Music from someone's computer, heard by whoever can already hear them.
 const music = createMusic({ send: (msg) => send(msg), toast, getMe: () => me, getPlayers: () => players });
 window.__hq.music = music;
+function unlockAudio() { sound.unlock(); rtc.unlock(); music.unlock(); }
+addEventListener('pointerdown', unlockAudio, true);
+addEventListener('keydown', unlockAudio, true);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) unlockAudio(); });
+function refreshIce() {
+  fetch('/api/ice').then((r) => (r.ok ? r.json() : null)).then((data) => {
+    if (!data?.iceServers) return;
+    rtc.setIceServers(data.iceServers);
+    music.setIceServers(data.iceServers);
+  }).catch(() => {});
+}
+refreshIce();
+setInterval(refreshIce, 20 * 60 * 1000);
+let callDebugTimer = 0;
+function toggleCallDebug() {
+  const el = $('callDebug');
+  if (!el) return;
+  el.hidden = !el.hidden;
+  clearInterval(callDebugTimer);
+  if (el.hidden) return;
+  const draw = () => {
+    const calls = rtc.debug();
+    const shared = music.debug();
+    const lines = ['Call debug  ·  Ctrl+Shift+D hides this', ''];
+    if (!calls.length) lines.push('No voice calls right now.');
+    for (const row of calls) {
+      lines.push(`${row.id}  ${row.connection}/${row.ice}  ${row.signaling}  gen ${row.gen}${row.initiator ? '  caller' : ''}`);
+      lines.push(`  in ${row.bytesIn} bytes   out ${row.bytesOut} bytes   ${row.reconnecting ? 'reconnecting' : 'steady'}   tries ${row.attempts}`);
+    }
+    lines.push('', shared.sharing ? 'Sharing music.' : 'Not sharing music.');
+    for (const row of shared.peers || []) lines.push(`music ${row.id}  ${row.state}/${row.ice}  gen ${row.gen}`);
+    el.textContent = lines.join('\n');
+  };
+  draw();
+  callDebugTimer = setInterval(draw, 1000);
+}
 $('btnSound').onclick = () => { sound.setMuted(!sound.isMuted()); if (me) applyMedia(); };
 $('btnDecor').onclick = () => openDecor();
 
@@ -794,7 +899,6 @@ async function startShare() {
   rtc.setScreenStream(stream);
   me.screen = stream.id;
   sendState();
-  rtc.closeAll();
   applyMedia();
 }
 function stopShare() {
@@ -804,7 +908,6 @@ function stopShare() {
   rtc.setScreenStream(null);
   me.screen = null;
   sendState();
-  rtc.closeAll();
   applyMedia();
 }
 $('btnScreen').onclick = () => (screenStream ? stopShare() : startShare());
@@ -841,14 +944,16 @@ async function setStatus(status) {
   sendState();
   music.update();
   if (wasQuiet && !me.meeting) {
-    const stream = await acquireMedia();
-    if (!stream) {
-      if (me) { me.micDown = true; me.mediaCause = 'unavailable'; sendState(); refreshDeviceWarning(); }
-      return;
-    }
-    if (me.meeting) { stream.getTracks().forEach((t) => { t.__hqIgnoreEnd = true; t.stop(); }); return; }
-    adoptStream(stream);
-    applyMedia();
+    await enqueueMedia(async () => {
+      const stream = await acquireMedia();
+      if (!stream) {
+        if (me) { me.micDown = true; me.mediaCause = 'unavailable'; sendState(); refreshDeviceWarning(); }
+        return;
+      }
+      if (me.meeting) { stream.getTracks().forEach((t) => { t.__hqIgnoreEnd = true; t.stop(); }); return; }
+      adoptStream(stream);
+      applyMedia();
+    });
   }
 }
 for (const b of $('status').children) b.onclick = () => setStatus(b.dataset.status);
@@ -1088,17 +1193,20 @@ $('joinForm').onsubmit = async (e) => {
   connect({ name, look });
   const wait = setInterval(() => { if (me) { clearInterval(wait); applyMedia(); } }, 50);
   // Don't hold people at the door while the browser asks about the mic and camera.
-  const stream = await acquireMedia();
-  if (!stream) {
-    if (me) { me.micDown = true; me.mediaCause = 'unavailable'; sendState(); }
-    else pendingNoMic = true;
-    refreshDeviceWarning();
-    return;
-  }
-  if (me?.meeting) { stream.getTracks().forEach((t) => { t.__hqIgnoreEnd = true; t.stop(); }); return; }
-  adoptStream(stream);
-  rtc.closeAll(); // calls already under way restart with our mic and camera
-  if (me) { me.micDown = false; applyMedia(); sendState(); }
+  // The same queue as a device reconnect, so the two cannot open the mic at once.
+  await enqueueMedia(async () => {
+    const stream = await acquireMedia();
+    if (!stream) {
+      if (me) { me.micDown = true; me.mediaCause = 'unavailable'; sendState(); }
+      else pendingNoMic = true;
+      refreshDeviceWarning();
+      return;
+    }
+    if (me?.meeting) { stream.getTracks().forEach((t) => { t.__hqIgnoreEnd = true; t.stop(); }); return; }
+    adoptStream(stream);
+    rtc.closeAll(); // calls already under way restart with our mic and camera
+    if (me) { me.micDown = false; applyMedia(); sendState(); }
+  });
 };
 // The receptionists and AI switches. With sign-in on, the server only answers once you
 // are signed in, so this is asked again after signing in and again on joining.
@@ -1114,6 +1222,11 @@ rebuildObjects();
 // ---------- input ----------
 function typing() { return ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName); }
 addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'D' || e.key === 'd')) {
+    e.preventDefault();
+    toggleCallDebug();
+    return;
+  }
   if (e.key === 'Escape') { arcade.close(); closePanel(); music.closePrompt(); document.activeElement?.blur(); return; }
   if (typing() || !me || arcade.isOpen()) return; // the arcade has the keyboard while you play
   if (e.key === 'Enter') { $('chatInput').focus(); e.preventDefault(); return; }

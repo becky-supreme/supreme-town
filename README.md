@@ -83,7 +83,7 @@ Changing the map never touches people's logins, characters or desk designs: thos
 
 The distances are at the top of `public/world.js`.
 
-If a microphone or camera unplugs, that person sees a warning they can click to reconnect, and the town tries the default microphone again on the calls already open. Other people see "no mic" on their name instead of silence with no explanation. A call that fails tries to reconnect before it is hung up and started again.
+If a microphone or camera unplugs, that person sees a warning they can click to reconnect, and the town tries the default microphone again on the calls already open. Other people see "no mic" on their name instead of silence with no explanation. A call that goes quiet tries an ICE restart, then builds a fresh connection on its own. You do not have to reload. While that is happening the town shows **Reconnecting audio…**. Ctrl+Shift+D opens a small panel with each call's connection state.
 
 ## The arcade
 
@@ -161,11 +161,53 @@ This follows the same pattern as Vista: push to GitHub, and Railway redeploys wh
 3. Add a volume mounted at `/data` and set `DATA_DIR=/data`, so desks, characters and the Notion copy survive redeploys.
 4. Generate a domain for the service, and add that `https://` address to the Google client's authorised origins.
 
+## Voice calls and TURN
+
+Browsers send voice directly to each other. STUN (`stun.l.google.com`) helps them find a path. It cannot help when both people are behind a strict office network: the call connects one way, or drops mid-meeting, and only a relay (TURN) can carry the audio. The town asks the server for the relay addresses (`GET /api/ice`) and uses them for new calls. Credentials from Cloudflare or Metered are fetched on the server and cached for about an hour, so the secret never goes in the page source.
+
+Set **one** of the following on the Railway service `supreme-town` (Variables). Railway restarts the service when you save them. Leave them all unset and calls keep working for anyone whose network allows a direct path.
+
+### A. A TURN server you already run
+
+```
+TURN_URLS=turn:turn.example.com:3478?transport=udp,turn:turn.example.com:3478?transport=tcp,turns:turn.example.com:443?transport=tcp
+TURN_USERNAME=the-username
+TURN_CREDENTIAL=the-password
+```
+
+`TURN_URLS` is a comma-separated list. `TURN_USERNAME` and `TURN_CREDENTIAL` are optional only if that server does not ask for them.
+
+### B. Cloudflare Realtime TURN
+
+In the Cloudflare dashboard open **Realtime → TURN → Create a key**, then set:
+
+```
+CLOUDFLARE_TURN_KEY_ID=the-key-id
+CLOUDFLARE_TURN_API_TOKEN=the-api-token
+```
+
+Optional. How long each issued credential lasts, in seconds (60 to 86400, default 3600):
+
+```
+CLOUDFLARE_TURN_TTL=3600
+```
+
+### C. Metered.ca
+
+```
+METERED_TURN_DOMAIN=your-app.metered.live
+METERED_TURN_API_KEY=the-api-key
+```
+
+`METERED_TURN_DOMAIN` is the host only, without `https://`. The server calls `https://<domain>/api/v1/turn/credentials`.
+
+You can set a static server and a provider together. The browser is given every address. The startup log says `TURN relay on (...)` or `No TURN relay configured`.
+
 ## Before the whole team uses it
 
 - Browsers only allow microphones and cameras on `https` addresses (or `localhost`). Railway's domain is `https`, so that is covered once hosted.
 - Calls go directly between browsers. That is fine for a handful of people standing together; a big all-hands in one spot would need a media server (LiveKit is the usual choice).
-- Some company networks block direct calls. Fixing that needs a relay (TURN) server.
+- Some company networks block direct calls, which shows up as one-way audio that used to last until a reload. A TURN relay fixes that. Set one of the options under Voice calls and TURN above. The town still runs with none of them: it uses STUN only.
 - Set `GOOGLE_CLIENT_ID` before sharing the link, or anyone with it can walk in.
 
 ## Keeping it quick

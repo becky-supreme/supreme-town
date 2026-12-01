@@ -22,14 +22,29 @@ export function createRecorder({ videos, screens, myScreen, myName = () => 'You'
   // Every stream with a voice in it (yours and everyone you're talking to) goes into the mix.
   function syncAudio() {
     const want = new Map();
-    for (const v of videos.querySelectorAll('video')) {
+    const nodes = [...videos.querySelectorAll('video, audio'), ...document.querySelectorAll('audio[data-voice]')];
+    for (const v of nodes) {
       const s = v.srcObject;
       if (s && s.getAudioTracks().length) want.set(s.id, s);
     }
-    for (const [id, node] of rec.sources) if (!want.has(id)) { node.disconnect(); rec.sources.delete(id); }
+    for (const [id, node] of rec.sources) if (!want.has(id)) {
+      node.disconnect();
+      rec.clones.get(id)?.getTracks?.().forEach((t) => { try { t.stop(); } catch { /* already ended */ } });
+      rec.clones.delete(id);
+      rec.sources.delete(id);
+    }
     for (const [id, s] of want) {
       if (rec.sources.has(id)) continue;
-      try { const n = rec.ac.createMediaStreamSource(s); n.connect(rec.dest); rec.sources.set(id, n); } catch { /* stream already ended */ }
+      try {
+        // A clone, at the mic's own rate, so the recording does not pull the
+        // same track the call is sending. Sharing that track with Web Audio
+        // is what makes a voice sound robotic to everyone else.
+        const clone = typeof s.clone === 'function' ? s.clone() : s;
+        const n = rec.ac.createMediaStreamSource(clone);
+        n.connect(rec.dest);
+        rec.clones.set(id, clone);
+        rec.sources.set(id, n);
+      } catch { /* stream already ended */ }
     }
   }
 
@@ -136,7 +151,14 @@ export function createRecorder({ videos, screens, myScreen, myName = () => 'You'
     const canvas = document.createElement('canvas');
     canvas.width = WIDTH; canvas.height = HEIGHT;
     const AC = window.AudioContext || window.webkitAudioContext;
-    const ac = new AC();
+    let rate = 0;
+    for (const v of videos.querySelectorAll('video')) {
+      const sample = v.srcObject?.getAudioTracks?.()[0]?.getSettings?.().sampleRate;
+      if (sample) { rate = sample; break; }
+    }
+    let ac;
+    try { ac = rate ? new AC({ sampleRate: rate }) : new AC(); }
+    catch { ac = new AC(); }
     await ac.resume().catch(() => {});
     const dest = ac.createMediaStreamDestination();
     // A silent hum keeps the sound track running when nobody is talking; without it
@@ -152,7 +174,7 @@ export function createRecorder({ videos, screens, myScreen, myName = () => 'You'
     // Background tabs slow ordinary timers right down, so the drawing is paced by a
     // tiny worker, which keeps the video smooth even when you switch tabs.
     const ticker = new Worker(URL.createObjectURL(new Blob([`setInterval(() => postMessage(0), ${Math.round(1000 / FPS)});`], { type: 'text/javascript' })));
-    rec = { mr, chunks: [], canvas, g: canvas.getContext('2d'), ac, dest, sources: new Map(), started: Date.now(), ticks: 0, ticker, type: mr.mimeType || type, why: null };
+    rec = { mr, chunks: [], canvas, g: canvas.getContext('2d'), ac, dest, sources: new Map(), clones: new Map(), started: Date.now(), ticks: 0, ticker, type: mr.mimeType || type, why: null };
     const mine = rec;
     mr.ondataavailable = (e) => { if (e.data.size) mine.chunks.push(e.data); };
     mr.onstop = () => save(mine);
@@ -177,6 +199,7 @@ export function createRecorder({ videos, screens, myScreen, myName = () => 'You'
 
   function save(r) {
     for (const n of r.sources.values()) n.disconnect();
+    for (const c of r.clones?.values?.() || []) c.getTracks?.().forEach((t) => { try { t.stop(); } catch { /* already ended */ } });
     r.ac.close().catch(() => {});
     if (!r.chunks.length) return;
     const ext = /mp4/.test(r.type) ? 'mp4' : 'webm';
