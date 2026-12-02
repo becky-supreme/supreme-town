@@ -6,14 +6,14 @@
 import { zoneOf, isShared, hearRadius } from './world.js';
 import { iceAction } from './media-health.js';
 import {
-  LEAVE_GRACE_MS, STUN_SERVERS, glareAction, linkState, mediaHealAction, nextRecoveryDelay,
-  offerGeneration, pickFaceStream, proximityHold, retryDelayMs, sanitizeIceServers,
-  signalCurrent, tuneVoiceSdp, voiceLevel,
+  LEAVE_GRACE_MS, STUN_SERVERS, counterStalled, glareAction, linkState, mediaHealAction, nextRecoveryDelay,
+  offerGeneration, pickCameraTrack, proximityHold, retryDelayMs, sanitizeIceServers,
+  signalCurrent, slotForVideoIndex, strongerRecovery, tuneVoiceSdp, videoEncode, videoHealAction, voiceLevel,
 } from './call-health.js';
 
 const VOICE_BITRATE = 48000;
 
-export function createRTC({ send, container, screens, onStatus } = {}) {
+export function createRTC({ send, container, screens, onStatus, onVideo } = {}) {
   const peers = new Map(); // id -> peer
   const inbound = new Map(); // id -> promise chain, so signals cannot pass each other
   const retryAfter = new Map(); // id -> timestamp, so a fresh call waits out its backoff
@@ -23,6 +23,7 @@ export function createRTC({ send, container, screens, onStatus } = {}) {
   let iceServers = STUN_SERVERS.map((s) => ({ ...s }));
   let selfId = '';
   let hintOn = false;
+  let videoHintOn = false;
   const sleepers = new Set();
 
   function currentIce() {
@@ -85,7 +86,11 @@ export function createRTC({ send, container, screens, onStatus } = {}) {
   }
   function unlock() {
     for (const el of [...sleepers]) wake(el);
-    for (const peer of peers.values()) wake(peer.audio);
+    for (const peer of peers.values()) {
+      wake(peer.audio);
+      wake(peer.video);
+      wake(peer.screenEl?.querySelector('video'));
+    }
   }
 
   function makeTile(id) {
@@ -118,17 +123,36 @@ export function createRTC({ send, container, screens, onStatus } = {}) {
     mark();
   }
 
-  function peerNeedsHint(peer) {
-    const state = linkState(peer.pc.connectionState, peer.pc.iceConnectionState);
-    if (peer.recovering || state === 'failed' || state === 'disconnected') return true;
+  function linkOf(peer) {
+    return linkState(peer.pc.connectionState, peer.pc.iceConnectionState);
+  }
+  // The call itself is in trouble (ICE, or an offer that is not about the camera).
+  function peerUnstable(peer) {
+    const state = linkOf(peer);
+    if (peer.audioTrouble) return true;
+    if (peer.recovering && !peer.videoTrouble) return true;
+    if (state === 'failed' || state === 'disconnected') return true;
     if ((state === 'connecting' || state === 'new') && peer.downSince && Date.now() - peer.downSince > 2500) return true;
     return false;
   }
+  function peerNeedsHint(peer) {
+    return peerUnstable(peer) || !!peer.videoTrouble;
+  }
   function refreshHint() {
-    const on = [...peers.values()].some(peerNeedsHint);
-    if (on === hintOn) return;
-    hintOn = on;
-    try { onStatus?.(on); } catch { /* the hint is optional */ }
+    let audio = false;
+    let video = false;
+    for (const peer of peers.values()) {
+      if (peer.videoTrouble) video = true;
+      if (peerUnstable(peer)) audio = true;
+    }
+    if (audio !== hintOn) {
+      hintOn = audio;
+      try { onStatus?.(audio); } catch { /* the hint is optional */ }
+    }
+    if (video !== videoHintOn) {
+      videoHintOn = video;
+      try { onVideo?.(video); } catch { /* the hint is optional */ }
+    }
   }
 
   function enqueuePeer(peer, fn) {
@@ -148,10 +172,14 @@ export function createRTC({ send, container, screens, onStatus } = {}) {
       pc, tile, video, audio, streams: new Map(), looseAudio: [], screenEl: null, queue: [], ready: false,
       initiator, polite: mine > id, senders: { audio: null, video: null, screen: null },
       restartAttempts: 0, recoverTimer: null, negotiateTimer: null, recovering: false, negotiating: false,
-      downSince: 0, outsideSince: 0, remoteMicDown: false, remoteScreenId: null,
+      downSince: 0, outsideSince: 0, remoteMicDown: false, remoteScreenId: null, remoteName: '',
       gen: 0, wantNegotiate: false, wantIceRestart: false, makingOffer: false, offerFailures: 0,
       lastActionAt: 0, lastPairRecv: null, lastPairSent: null, stallSince: 0, statRecv: 0, statSent: 0,
-      tunedAudio: false, op: Promise.resolve(),
+      statVidDec: 0, statVidSent: 0, statVidIn: 0, statVidOut: 0,
+      tunedAudio: false, tunedVideo: {}, op: Promise.resolve(),
+      remoteCamera: [], remoteScreenTracks: [], looseVideo: [],
+      expectVideo: false, videoAttempts: 0, videoTrouble: false, audioTrouble: false,
+      offerSince: 0, vidFlows: {}, videoHealthySince: 0,
     };
     peers.set(id, peer);
     if (initiator) peer.gen = nextGen(id);
@@ -163,8 +191,10 @@ export function createRTC({ send, container, screens, onStatus } = {}) {
       if (e.track) {
         noteWatched(peer, e.track);
         if (e.track.kind === 'audio' && !(e.streams || []).length) peer.looseAudio.push(e.track);
+        if (e.track.kind === 'video') rememberVideo(peer, e.track, e.transceiver, e.streams);
       }
       syncAudio(peer);
+      refreshVideo(peer);
     };
     pc.onsignalingstatechange = () => {
       if (peers.get(id) === peer && peer.pc.signalingState === 'stable' && peer.wantNegotiate && !peer.negotiating) {
@@ -182,11 +212,25 @@ export function createRTC({ send, container, screens, onStatus } = {}) {
   function noteWatched(peer, track) {
     if (!track || track.__hqRemote) return;
     track.__hqRemote = true;
-    const fix = () => { if (peers.get(peer.tile.dataset.id) === peer) syncAudio(peer); };
+    const fix = () => {
+      if (peers.get(peer.tile.dataset.id) !== peer) return;
+      syncAudio(peer);
+      refreshVideo(peer);
+    };
     track.addEventListener('ended', fix);
     track.addEventListener('mute', fix);
     track.addEventListener('unmute', fix);
     if (track.kind === 'audio') noteRemoteAudio(peer, track);
+  }
+
+  function rememberVideo(peer, track, transceiver, streams) {
+    const videos = peer.pc.getTransceivers().filter((t) => (t.receiver?.track?.kind || t.sender?.track?.kind) === 'video');
+    const idx = transceiver ? videos.indexOf(transceiver) : -1;
+    const onScreen = !!(peer.remoteScreenId && [...(streams || [])].some((s) => s && s.id === peer.remoteScreenId));
+    const slot = idx >= 0 ? slotForVideoIndex(idx) : (onScreen ? 'screen' : 'camera');
+    const list = slot === 'screen' ? peer.remoteScreenTracks : peer.remoteCamera;
+    if (!list.includes(track)) list.push(track);
+    if (slot === 'camera' && !(streams || []).length && !peer.looseVideo.includes(track)) peer.looseVideo.push(track);
   }
 
   function drop(id, { forget = false } = {}) {
@@ -255,12 +299,12 @@ export function createRTC({ send, container, screens, onStatus } = {}) {
 
   // ICE restart keeps the same call. Rebuilding it is the step after that, with
   // a pause so the two browsers don't fight, and it keeps trying on its own.
-  function recover(id, peer, action) {
+  function recover(id, peer, action, why) {
     if (peers.get(id) !== peer || peer.recovering) return;
-    if (action !== 'restart' && action !== 'recreate') return;
-    return enqueuePeer(peer, () => doRecover(id, peer, action));
+    if (action !== 'restart' && action !== 'recreate' && action !== 'renegotiate') return;
+    return enqueuePeer(peer, () => doRecover(id, peer, action, why));
   }
-  async function doRecover(id, peer, action) {
+  async function doRecover(id, peer, action, why) {
     if (peers.get(id) !== peer || peer.recovering) return;
     if (peer.lastActionAt && Date.now() - peer.lastActionAt < 500) return;
     peer.recovering = true;
@@ -268,10 +312,21 @@ export function createRTC({ send, container, screens, onStatus } = {}) {
     peer.tile.classList.toggle('reconnecting', true);
     refreshHint();
     try {
+      if (action === 'renegotiate') {
+        if (peer.pc.signalingState === 'closed' || peer.pc.connectionState === 'closed') { recreate(id, peer); return; }
+        if (peer.pc.signalingState !== 'stable') { peer.wantNegotiate = true; armNegotiate(peer, id); return; }
+        if (why === 'video') peer.videoAttempts = (peer.videoAttempts || 0) + 1;
+        peer.videoTrouble = why === 'video' || peer.videoTrouble;
+        await attachLocal(peer);
+        await negotiateNow(id, peer);
+        return;
+      }
       if (action === 'recreate' || peer.pc.connectionState === 'closed' || peer.pc.signalingState === 'closed') {
+        if (why === 'video') peer.videoAttempts = (peer.videoAttempts || 0) + 1;
         recreate(id, peer);
         return;
       }
+      if (why === 'video') peer.videoAttempts = (peer.videoAttempts || 0) + 1;
       peer.restartAttempts = (peer.restartAttempts || 0) + 1;
       if (!peer.initiator) { send(id, { restart: true, gen: peer.gen }); return; }
       peer.wantIceRestart = true;
@@ -297,9 +352,12 @@ export function createRTC({ send, container, screens, onStatus } = {}) {
   }
 
   async function startOffer(id, peer) {
+    // Camera, then screen, before any track is added, so every peer maps the
+    // same m-line to the face. A screen that was already on used to take the
+    // first video m-line and the other person put their camera on it.
+    ensureSendSlots(peer);
     await attachLocal(peer);
     if (peers.get(id) !== peer) return;
-    ensureReceiveSlots(peer);
     try {
       const ok = await sendOffer(id, peer, false);
       if (!ok && peers.get(id) === peer) throw new Error('offer not sent');
@@ -360,52 +418,74 @@ export function createRTC({ send, container, screens, onStatus } = {}) {
     }
   }
 
-  function ensureReceiveSlots(peer) {
-    const trans = () => peer.pc.getTransceivers();
-    if (!trans().some((t) => (t.receiver?.track?.kind || t.sender?.track?.kind) === 'audio')) {
-      const tr = peer.pc.addTransceiver('audio', { direction: 'recvonly' });
-      if (!peer.senders.audio) peer.senders.audio = tr.sender;
-    }
-    const videos = () => trans().filter((t) => (t.receiver?.track?.kind || t.sender?.track?.kind) === 'video');
-    while (videos().length < 2) {
-      const tr = peer.pc.addTransceiver('video', { direction: 'recvonly' });
-      if (!peer.senders.video) peer.senders.video = tr.sender;
-      else if (!peer.senders.screen) peer.senders.screen = tr.sender;
-    }
+  function ensureSendSlots(peer) {
+    if (peer.pc.remoteDescription || peer.pc.localDescription) { claimSlots(peer); return; }
+    if (!peer.senders.audio) peer.senders.audio = peer.pc.addTransceiver('audio', { direction: 'recvonly' }).sender;
+    if (!peer.senders.video) peer.senders.video = peer.pc.addTransceiver('video', { direction: 'recvonly' }).sender;
+    if (!peer.senders.screen) peer.senders.screen = peer.pc.addTransceiver('video', { direction: 'recvonly' }).sender;
   }
   function claimSlots(peer) {
-    const videos = peer.pc.getTransceivers().filter((t) => t.receiver?.track?.kind === 'video');
+    const all = peer.pc.getTransceivers();
+    const audio = all.find((t) => (t.receiver?.track?.kind || t.sender?.track?.kind) === 'audio');
+    const videos = all.filter((t) => (t.receiver?.track?.kind || t.sender?.track?.kind) === 'video');
+    if (!peer.senders.audio && audio) peer.senders.audio = audio.sender;
     if (!peer.senders.video && videos[0]) peer.senders.video = videos[0].sender;
     if (!peer.senders.screen && videos[1]) peer.senders.screen = videos[1].sender;
-    const audio = peer.pc.getTransceivers().find((t) => t.receiver?.track?.kind === 'audio');
-    if (!peer.senders.audio && audio) peer.senders.audio = audio.sender;
+  }
+
+  function attachStream(sender, track, stream, trackChanged) {
+    if (!track || !stream || typeof sender.setStreams !== 'function') return;
+    try {
+      if (typeof sender.getStreams === 'function') {
+        const have = sender.getStreams() || [];
+        if (have.includes(stream)) return;
+        sender.setStreams(stream);
+        return;
+      }
+    } catch { /* try once more below when the track itself changed */ }
+    if (!trackChanged) return;
+    try { sender.setStreams(stream); } catch { /* the receiver still has the track from ontrack */ }
   }
 
   // True when the other browser has to be told. Swapping a live mic for another
   // live mic does not: replaceTrack carries it without a new offer. A new offer
-  // for every mic recovery is what used to drop the audio.
+  // for every mic recovery is what used to drop the audio. A camera needs the
+  // stream id as well, or the other browser fires ontrack with no stream and
+  // the tile has nothing to show.
   async function ensureSlot(peer, slot, track, stream) {
+    if (track?.kind === 'video') {
+      try { track.contentHint = slot === 'screen' ? 'detail' : 'motion'; } catch { /* older browsers */ }
+    }
     const sender = peer.senders[slot];
     if (sender) {
       const hadLive = !!(sender.track && sender.track.readyState === 'live');
-      const hasLive = !!track;
-      if ((sender.track || null) === (track || null)) return false;
+      const hasLive = !!(track && track.readyState === 'live');
+      const same = (sender.track || null) === (track || null);
       const trans = peer.pc.getTransceivers().find((t) => t.sender === sender);
       let directionChanged = false;
-      if (trans) {
-        if (track && (trans.direction === 'recvonly' || trans.direction === 'inactive')) { trans.direction = 'sendrecv'; directionChanged = true; }
-        else if (!track && trans.direction === 'sendrecv') { trans.direction = 'recvonly'; directionChanged = true; }
+      const setDirection = (dir) => {
+        if (!trans || trans.direction === dir) return;
+        try { trans.direction = dir; directionChanged = true; } catch { /* the offer may not allow it yet */ }
+      };
+      if (!same) {
+        await sender.replaceTrack(track || null);
+        if (track) peer.tunedVideo[slot] = '';
       }
-      await sender.replaceTrack(track || null);
+      if (track && trans && (trans.direction === 'recvonly' || trans.direction === 'inactive')) setDirection('sendrecv');
+      else if (!track && trans && trans.direction === 'sendrecv') setDirection('recvonly');
+      attachStream(sender, track, stream, !same);
       if (!peer.pc.localDescription && !peer.pc.remoteDescription) return false;
-      return directionChanged || hadLive !== hasLive;
+      return directionChanged || (!same && hadLive !== hasLive);
     }
     if (!track) return false;
     const used = new Set(Object.values(peer.senders).filter(Boolean));
-    const free = peer.pc.getTransceivers().find((t) => !used.has(t.sender) && t.receiver?.track?.kind === track.kind && !t.sender.track);
+    const free = peer.pc.getTransceivers().find((t) => !used.has(t.sender) && (t.receiver?.track?.kind || t.sender?.track?.kind) === track.kind && !t.sender.track);
     if (free && (peer.pc.remoteDescription || peer.pc.localDescription)) {
-      if (free.direction === 'recvonly' || free.direction === 'inactive') free.direction = 'sendrecv';
+      if (free.direction === 'recvonly' || free.direction === 'inactive') {
+        try { free.direction = 'sendrecv'; } catch { /* negotiated on the next offer */ }
+      }
       await free.sender.replaceTrack(track);
+      attachStream(free.sender, track, stream, true);
       peer.senders[slot] = free.sender;
       return true;
     }
@@ -424,19 +504,49 @@ export function createRTC({ send, container, screens, onStatus } = {}) {
       await ensureSlot(peer, 'video', liveOf(local, 'video'), local),
       await ensureSlot(peer, 'screen', liveOf(screen, 'video'), screen),
     ];
-    if (peers.get(id) === peer && changed.some(Boolean) && peer.pc.localDescription) await negotiateNow(id, peer);
+    if (peers.get(id) !== peer || !changed.some(Boolean)) {
+      await tuneSender(peer);
+      return;
+    }
+    if (peer.pc.signalingState === 'stable' && peer.pc.localDescription) await negotiateNow(id, peer);
+    else if (peer.pc.localDescription || peer.pc.remoteDescription) {
+      peer.wantNegotiate = true;
+      armNegotiate(peer, id);
+    }
+    await tuneSender(peer);
   }
 
-  async function tuneSender(peer) {
-    const sender = peer.senders?.audio;
-    if (!sender || peer.tunedAudio || !sender.track) return;
+  async function tuneOne(peer, sender, slot, screenSlot) {
+    if (!sender?.track) return;
+    const enc = videoEncode({ peers: Math.max(1, peers.size), screen: screenSlot });
+    const key = `${enc.maxBitrate}:${enc.scaleResolutionDownBy}:${enc.degradationPreference}`;
+    if (peer.tunedVideo[slot] === key) return;
     try {
       const params = sender.getParameters();
       if (!params.encodings?.length) params.encodings = [{}];
-      params.encodings[0].maxBitrate = VOICE_BITRATE;
+      params.encodings[0].maxBitrate = enc.maxBitrate;
+      params.encodings[0].scaleResolutionDownBy = enc.scaleResolutionDownBy;
+      if (!screenSlot) params.encodings[0].maxFramerate = 24;
+      params.degradationPreference = enc.degradationPreference;
       await sender.setParameters(params);
-      peer.tunedAudio = true;
-    } catch { /* the SDP cap still applies */ }
+      peer.tunedVideo[slot] = key;
+    } catch { /* the capture size still bounds it */ }
+  }
+  async function tuneSender(peer) {
+    const sender = peer.senders?.audio;
+    if (sender?.track && !peer.tunedAudio) {
+      try {
+        const params = sender.getParameters();
+        if (!params.encodings?.length) params.encodings = [{}];
+        params.encodings[0].maxBitrate = VOICE_BITRATE;
+        await sender.setParameters(params);
+        peer.tunedAudio = true;
+      } catch { /* the SDP cap still applies */ }
+    }
+    const state = linkOf(peer);
+    if (state !== 'connected') return;
+    await tuneOne(peer, peer.senders?.video, 'video', false);
+    await tuneOne(peer, peer.senders?.screen, 'screen', true);
   }
 
   async function flushIce(peer) {
@@ -536,7 +646,13 @@ export function createRTC({ send, container, screens, onStatus } = {}) {
 
   function handleSignal(from, data, me, players) {
     const prev = inbound.get(from) || Promise.resolve();
-    const job = prev.then(() => dispatch(from, data, me, players));
+    // A peer connection that was closed mid-answer can leave its promise
+    // pending. The next offer has to be allowed through anyway, or that
+    // person never sees the camera.
+    const job = Promise.race([
+      prev.then(() => {}, () => {}),
+      new Promise((resolve) => setTimeout(resolve, 8000)),
+    ]).then(() => dispatch(from, data, me, players));
     inbound.set(from, job.then(() => {}, () => {}));
     return job;
   }
@@ -556,23 +672,61 @@ export function createRTC({ send, container, screens, onStatus } = {}) {
     for (const t of peer.looseAudio) add(t);
     return tracks.length ? [tracks[tracks.length - 1]] : [];
   }
+  function newestLive(list) {
+    const live = (list || []).filter((t) => t && t.readyState !== 'ended');
+    return live.find((t) => t.muted === false) || live[live.length - 1] || null;
+  }
+  function pruneTracks(list) {
+    return (list || []).filter((t) => t && t.readyState !== 'ended');
+  }
+  function absorbStreams(peer) {
+    const known = new Set([...(peer.remoteCamera || []), ...(peer.remoteScreenTracks || [])]);
+    for (const s of peer.streams.values()) {
+      const slot = peer.remoteScreenId && s.id === peer.remoteScreenId ? peer.remoteScreenTracks : peer.remoteCamera;
+      for (const t of s.getVideoTracks?.() || []) {
+        if (t && !known.has(t)) { slot.push(t); known.add(t); noteWatched(peer, t); }
+      }
+    }
+    for (const t of peer.looseVideo || []) {
+      if (t && !known.has(t)) { peer.remoteCamera.push(t); known.add(t); }
+    }
+    if (peer.remoteScreenId) {
+      for (let i = peer.remoteCamera.length - 1; i >= 0; i--) {
+        const t = peer.remoteCamera[i];
+        const onScreen = [...peer.streams.values()].some((s) => s.id === peer.remoteScreenId && s.getVideoTracks?.().includes(t));
+        if (!onScreen) continue;
+        peer.remoteCamera.splice(i, 1);
+        if (!peer.remoteScreenTracks.includes(t)) peer.remoteScreenTracks.push(t);
+      }
+    }
+    peer.remoteCamera = pruneTracks(peer.remoteCamera);
+    peer.remoteScreenTracks = pruneTracks(peer.remoteScreenTracks);
+  }
+  function bindVideo(el, track) {
+    if (!el) return;
+    const showing = el.srcObject?.getVideoTracks?.()[0] || null;
+    if (showing !== (track || null)) el.srcObject = track ? new MediaStream([track]) : null;
+    if (track) wake(el);
+  }
+  function cameraTrackFor(peer) {
+    absorbStreams(peer);
+    const direct = newestLive(peer.remoteCamera);
+    if (direct) return direct;
+    return pickCameraTrack(peer.streams.values(), { screenId: peer.remoteScreenId, loose: peer.looseVideo });
+  }
+  function refreshVideo(peer) {
+    const track = cameraTrackFor(peer);
+    bindVideo(peer.video, track);
+    const screenTrack = newestLive(peer.remoteScreenTracks);
+    showScreen(peer, screenTrack);
+    return track;
+  }
   function syncAudio(peer) {
     const tracks = voiceTracks(peer);
     const prev = peer.audio.srcObject?.getAudioTracks?.() || [];
     const same = prev.length === tracks.length && tracks.every((t, i) => prev[i] === t);
     if (!same) peer.audio.srcObject = tracks.length ? new MediaStream(tracks) : null;
     wake(peer.audio);
-  }
-  function showFace(peer, other) {
-    peer.remoteScreenId = other.screen || null;
-    const face = pickFaceStream(peer.streams.values(), other.screen || null);
-    const track = face?.getVideoTracks().find((t) => t.readyState !== 'ended') || null;
-    const showing = peer.video.srcObject?.getVideoTracks?.()[0] || null;
-    if (showing !== track) {
-      peer.video.srcObject = track ? new MediaStream([track]) : null;
-      if (track) wake(peer.video);
-    }
-    syncAudio(peer);
   }
 
   function reach(me, other) {
@@ -600,9 +754,9 @@ export function createRTC({ send, container, screens, onStatus } = {}) {
     }
   }
 
-  function showScreen(peer, other, stream) {
-    const track = stream?.getVideoTracks().find((t) => t.readyState === 'live');
-    if (!track) { peer.screenEl?.remove(); peer.screenEl = null; return; }
+  function showScreen(peer, track) {
+    const live = track && track.readyState !== 'ended' ? track : null;
+    if (!live) { peer.screenEl?.remove(); peer.screenEl = null; return; }
     if (!peer.screenEl) {
       const el = document.createElement('div');
       el.className = 'screen';
@@ -616,9 +770,8 @@ export function createRTC({ send, container, screens, onStatus } = {}) {
       screens.append(el);
       peer.screenEl = el;
     }
-    const video = peer.screenEl.querySelector('video');
-    if (video.srcObject?.getVideoTracks?.()[0] !== track) { video.srcObject = new MediaStream([track]); wake(video); }
-    peer.screenEl.querySelector('.nm').textContent = `${other.name}'s screen`;
+    bindVideo(peer.screenEl.querySelector('video'), live);
+    peer.screenEl.querySelector('.nm').textContent = `${peer.remoteName || 'Someone'}'s screen`;
   }
 
   function update(me, players) {
@@ -645,9 +798,9 @@ export function createRTC({ send, container, screens, onStatus } = {}) {
       }
       const peer = peers.get(other.id);
       if (!peer) continue;
-      const shared = (other.screen && peer.streams.get(other.screen)) || null;
-      showFace(peer, other);
-      showScreen(peer, other, shared);
+      peer.remoteScreenId = other.screen || null;
+      peer.remoteName = other.name || '';
+      peer.expectVideo = !!other.hasCam;
       const level = volumeFor(me, other);
       if (peer.audio.volume !== level) {
         try { peer.audio.volume = level; } catch { /* a bad value must not stop the other calls */ }
@@ -655,14 +808,24 @@ export function createRTC({ send, container, screens, onStatus } = {}) {
       wake(peer.audio);
       const liveAudio = voiceTracks(peer).length > 0;
       if (liveAudio && !other.micDown) peer.remoteMicDown = false;
+      const face = cameraTrackFor(peer);
       peer.tile.classList.toggle('camoff', !!other.camOff);
-      peer.tile.classList.toggle('novideo', !peer.video.videoWidth);
+      peer.tile.classList.toggle('notrack', !face);
+      refreshVideo(peer);
       peer.tile.classList.toggle('muted', !!other.muted && !other.micDown);
       peer.tile.classList.toggle('nomic', !!other.micDown || !!peer.remoteMicDown);
       peer.tile.classList.toggle('reconnecting', peerNeedsHint(peer));
       peer.tile.querySelector('.nm').textContent = other.name;
       peer.tile.querySelector('.initial').textContent = (other.name || '?')[0].toUpperCase();
       peer.tile.querySelector('.initial').style.background = other.look?.shirt || '#555';
+      const crowd = Math.max(1, peers.size);
+      const videoKey = videoEncode({ peers: crowd });
+      const screenKey = videoEncode({ peers: crowd, screen: true });
+      const videoTuned = `${videoKey.maxBitrate}:${videoKey.scaleResolutionDownBy}:${videoKey.degradationPreference}`;
+      const screenTuned = `${screenKey.maxBitrate}:${screenKey.scaleResolutionDownBy}:${screenKey.degradationPreference}`;
+      const needVideo = peer.senders.video?.track && peer.tunedVideo.video !== videoTuned;
+      const needScreen = peer.senders.screen?.track && peer.tunedVideo.screen !== screenTuned;
+      if (linkOf(peer) === 'connected' && (needVideo || needScreen)) void enqueuePeer(peer, () => tuneSender(peer));
     }
     refreshHint();
   }
@@ -682,6 +845,58 @@ export function createRTC({ send, container, screens, onStatus } = {}) {
     }
     return found ? { recv, sent } : null;
   }
+  function slotLive(peer, slot) {
+    const track = peer.senders?.[slot]?.track;
+    return !!(track && track.readyState === 'live' && track.enabled !== false);
+  }
+  function videoInvolved(peer) {
+    return slotLive(peer, 'video') || slotLive(peer, 'screen') || !!peer.expectVideo || !!peer.remoteScreenId;
+  }
+  function transceiverMid(peer, slot) {
+    const sender = peer.senders?.[slot];
+    if (!sender) return null;
+    return peer.pc.getTransceivers().find((t) => t.sender === sender)?.mid || null;
+  }
+  function rtpByMid(stats, mid, direction) {
+    let frames = 0;
+    let bytes = 0;
+    if (!stats || !mid) return { frames, bytes };
+    for (const row of stats.values()) {
+      if (!row || row.isRemote || row.mid !== mid) continue;
+      if (direction === 'out' && row.type === 'outbound-rtp' && row.kind === 'video') {
+        frames += row.framesSent || 0;
+        bytes += row.bytesSent || 0;
+      }
+      if (direction === 'in' && row.type === 'inbound-rtp' && row.kind === 'video') {
+        frames += row.framesDecoded || 0;
+        bytes += row.bytesReceived || 0;
+      }
+    }
+    return { frames, bytes };
+  }
+  function videoTotals(stats) {
+    const tot = { inFrames: 0, inBytes: 0, outFrames: 0, outBytes: 0 };
+    if (!stats) return tot;
+    for (const row of stats.values()) {
+      if (!row || row.isRemote) continue;
+      if (row.type === 'inbound-rtp' && row.kind === 'video') {
+        tot.inFrames += row.framesDecoded || 0;
+        tot.inBytes += row.bytesReceived || 0;
+      }
+      if (row.type === 'outbound-rtp' && row.kind === 'video') {
+        tot.outFrames += row.framesSent || 0;
+        tot.outBytes += row.bytesSent || 0;
+      }
+    }
+    return tot;
+  }
+  function watchCounter(peer, key, active, value, now) {
+    const prev = peer.vidFlows[key] || { last: null, since: 0 };
+    const next = counterStalled({ active, value, last: prev.last, since: prev.since, now });
+    const grew = active && prev.last != null && (Number(value) || 0) > prev.last;
+    peer.vidFlows[key] = { last: next.last, since: next.since };
+    return { stalled: !!next.stalled, grew: active ? grew : true };
+  }
   let polling = false;
   async function pollStats() {
     if (polling) return;
@@ -689,38 +904,94 @@ export function createRTC({ send, container, screens, onStatus } = {}) {
     try {
       for (const [id, peer] of [...peers]) {
         if (peers.get(id) !== peer) continue;
-        const state = linkState(peer.pc.connectionState, peer.pc.iceConnectionState);
+        const state = linkOf(peer);
         if (state !== 'connected') continue;
-        let bytes = null;
-        try { bytes = pairBytes(await peer.pc.getStats()); } catch { continue; }
-        if (!bytes || peers.get(id) !== peer) continue;
+        let stats = null;
+        try { stats = await peer.pc.getStats(); } catch { continue; }
+        if (peers.get(id) !== peer) continue;
+        const bytes = pairBytes(stats);
         const now = Date.now();
-        if (peer.lastPairRecv == null) {
+        const signaling = peer.pc.signalingState;
+        if (signaling === 'have-local-offer' || signaling === 'have-local-pranswer') {
+          if (!peer.offerSince) peer.offerSince = now;
+        } else peer.offerSince = 0;
+        const offerAge = peer.offerSince ? now - peer.offerSince : 0;
+        const involved = videoInvolved(peer);
+        peer.audioTrouble = offerAge >= 2500 && !involved;
+        let audioAction = 'none';
+        if (bytes) {
+          if (peer.lastPairRecv == null) {
+            peer.lastPairRecv = bytes.recv;
+            peer.lastPairSent = bytes.sent;
+            peer.stallSince = now;
+          } else {
+            if (bytes.recv > peer.lastPairRecv) peer.stallSince = now;
+            audioAction = mediaHealAction({
+              connectionState: 'connected',
+              pairBytesReceived: bytes.recv,
+              pairBytesSent: bytes.sent,
+              lastPairReceived: peer.lastPairRecv,
+              lastPairSent: peer.lastPairSent,
+              stalledForMs: now - peer.stallSince,
+              attempts: peer.restartAttempts,
+            });
+            if (audioAction !== 'restart' && audioAction !== 'recreate') audioAction = 'none';
+          }
           peer.lastPairRecv = bytes.recv;
           peer.lastPairSent = bytes.sent;
-          peer.stallSince = now;
           peer.statRecv = bytes.recv;
           peer.statSent = bytes.sent;
-          continue;
         }
-        if (bytes.recv > peer.lastPairRecv) peer.stallSince = now;
-        const action = mediaHealAction({
+        const totals = videoTotals(stats);
+        peer.statVidDec = totals.inFrames;
+        peer.statVidSent = totals.outFrames;
+        peer.statVidIn = totals.inBytes;
+        peer.statVidOut = totals.outBytes;
+        const camMid = transceiverMid(peer, 'video');
+        const screenMid = transceiverMid(peer, 'screen');
+        const camOut = rtpByMid(stats, camMid, 'out');
+        const screenOut = rtpByMid(stats, screenMid, 'out');
+        const camIn = rtpByMid(stats, camMid, 'in');
+        const screenIn = rtpByMid(stats, screenMid, 'in');
+        const camSend = slotLive(peer, 'video') && !!camMid;
+        const screenSend = slotLive(peer, 'screen') && !!screenMid;
+        const camWatch = watchCounter(peer, 'camOut', camSend, camOut.frames, now);
+        const screenWatch = watchCounter(peer, 'screenOut', screenSend, screenOut.frames, now);
+        const camInWatch = watchCounter(peer, 'camIn', !!peer.expectVideo && !!camMid, camIn.frames, now);
+        const screenInWatch = watchCounter(peer, 'screenIn', !!peer.remoteScreenId && !!screenMid, screenIn.frames, now);
+        const videoAction = videoHealAction({
           connectionState: 'connected',
-          pairBytesReceived: bytes.recv,
-          pairBytesSent: bytes.sent,
-          lastPairReceived: peer.lastPairRecv,
-          lastPairSent: peer.lastPairSent,
-          stalledForMs: now - peer.stallSince,
-          attempts: peer.restartAttempts,
+          signalingState: signaling,
+          offerPendingMs: offerAge,
+          sending: camWatch.stalled || screenWatch.stalled,
+          expecting: camInWatch.stalled || screenInWatch.stalled,
+          outboundMoved: false,
+          inboundMoved: false,
+          stalledForMs: (camWatch.stalled || screenWatch.stalled || camInWatch.stalled || screenInWatch.stalled) ? 6000 : 0,
+          attempts: peer.videoAttempts || 0,
         });
-        peer.lastPairRecv = bytes.recv;
-        peer.lastPairSent = bytes.sent;
-        peer.statRecv = bytes.recv;
-        peer.statSent = bytes.sent;
-        if ((action === 'restart' || action === 'recreate') && !peer.recovering) {
-          const delay = nextRecoveryDelay(action, peer.restartAttempts);
-          if (!peer.lastActionAt || now - peer.lastActionAt >= delay) void recover(id, peer, action);
+        const holding = offerAge >= 2500 && involved;
+        if (videoAction !== 'none' && involved) peer.videoTrouble = true;
+        if (holding) peer.videoTrouble = true;
+        const outOk = camWatch.grew && screenWatch.grew;
+        const inOk = camInWatch.grew && screenInWatch.grew;
+        if (peer.videoTrouble && videoAction === 'none' && !holding && outOk && inOk) {
+          peer.videoTrouble = false;
+          if (!peer.videoHealthySince) peer.videoHealthySince = now;
+          else if (now - peer.videoHealthySince > 10000) peer.videoAttempts = 0;
+        } else if (videoAction !== 'none' || holding) peer.videoHealthySince = 0;
+        const chosen = strongerRecovery(audioAction, videoAction);
+        if (chosen !== 'none' && !peer.recovering) {
+          const delay = nextRecoveryDelay(chosen === 'renegotiate' ? 'restart' : chosen, peer.restartAttempts);
+          const tooSoon = chosen !== 'renegotiate' && peer.lastActionAt && now - peer.lastActionAt < delay;
+          if (!tooSoon) {
+            if (videoAction !== 'none' && involved) peer.videoTrouble = true;
+            peer.vidFlows = {};
+            const why = videoAction !== 'none' && (involved || videoAction === 'renegotiate') ? 'video' : 'audio';
+            void recover(id, peer, chosen, why);
+          }
         }
+        refreshHint();
       }
     } finally { polling = false; }
   }
@@ -748,11 +1019,18 @@ export function createRTC({ send, container, screens, onStatus } = {}) {
   }
 
   function debug() {
+    const turn = hasTurn(currentIce());
     return [...peers.entries()].map(([id, p]) => ({
       id, gen: p.gen, initiator: !!p.initiator,
       connection: p.pc.connectionState, ice: p.pc.iceConnectionState, signaling: p.pc.signalingState,
       bytesIn: p.statRecv || 0, bytesOut: p.statSent || 0,
-      reconnecting: peerNeedsHint(p), attempts: p.restartAttempts || 0,
+      videoInFrames: p.statVidDec || 0, videoOutFrames: p.statVidSent || 0,
+      videoInBytes: p.statVidIn || 0, videoOutBytes: p.statVidOut || 0,
+      sendingVideo: slotLive(p, 'video'), sendingScreen: slotLive(p, 'screen'),
+      expectingVideo: !!p.expectVideo, remoteScreen: !!p.remoteScreenId,
+      reconnecting: peerUnstable(p), videoReconnecting: !!p.videoTrouble,
+      attempts: p.restartAttempts || 0, videoAttempts: p.videoAttempts || 0,
+      turn,
     }));
   }
 

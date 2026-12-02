@@ -60,6 +60,14 @@ export function iceAction(state, downForMs = 0, attempts = 0) {
   return (attempts || 0) >= 3 ? 'recreate' : 'restart';
 }
 
+// The person refused the prompt, or the page is not allowed to ask. A camera
+// the browser cannot open at the size we asked for is a different error and
+// should be tried again with a simpler request.
+export function isMediaDenied(err) {
+  const name = err?.name || '';
+  return name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError';
+}
+
 // A devicechange event often fires twice, and the device list can omit the
 // current microphone for one of those checks. Replacing the mic on the first
 // miss restarts echo cancellation and is a common cause of a robotic voice.

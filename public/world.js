@@ -38,6 +38,12 @@ export function spatiallyNear(a, b, slack = 2.5) {
   if (isShared(za) || isShared(zb)) return za === zb;
   return Math.hypot(a.x - b.x, a.y - b.y) <= Math.min(hearRadius(za), hearRadius(zb)) + slack;
 }
+// Call set-up messages (a new camera, a shared screen, ICE) still have to get
+// through while someone is walking. The browser holds a call a couple of
+// squares past earshot and draws other people a step behind the position the
+// server already stored. A tighter slack drops the renegotiation and leaves
+// the microphone they already had working, with no picture.
+export const SIGNAL_SLACK = 6;
 
 // Each team gets a 12-wide block: six open desks, a receptionist spot by the
 // corridor and a small social corner. Top-row teams sit against the back wall.

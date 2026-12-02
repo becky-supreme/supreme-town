@@ -8,8 +8,8 @@ import { avatarBoxes, OUTFITS, HAIRSTYLES } from './avatar.js';
 import { createRTC } from './rtc.js';
 import { createMusic } from './music.js';
 import { createArcade } from './arcade.js';
-import { deviceStillPresent, deviceWarning, lossFromTrack, shouldReplaceDevice } from './media-health.js';
-import { MIC_AUDIO } from './call-health.js';
+import { deviceStillPresent, deviceWarning, isMediaDenied, lossFromTrack, shouldReplaceDevice } from './media-health.js';
+import { CAMERA_VIDEO, MIC_AUDIO } from './call-health.js';
 import { allowThrow, burstDone, confettiCaption, createBurst, pickConfettiTarget, placeBurst } from './confetti.js';
 
 const $ = (id) => document.getElementById(id);
@@ -108,6 +108,7 @@ const rtc = createRTC({
   container: $('videos'),
   screens: $('screens'),
   onStatus: (on) => { const el = $('audioHint'); if (el) el.hidden = !on; },
+  onVideo: (on) => { const el = $('videoHint'); if (el) el.hidden = !on; },
 });
 
 // Recording a call to your own computer (see recorder.js). Everyone you can hear
@@ -161,7 +162,7 @@ let reconnectTries = 0;
 function connect(profile) {
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
   ws.onopen = () => {
-    const where = me ? { status: me.status, muted: me.muted, camOff: me.camOff, micDown: !!me.micDown, item: me.item, ride: me.ride } : {};
+    const where = me ? { status: me.status, muted: me.muted, camOff: me.camOff, micDown: !!me.micDown, hasCam: !!liveTrack('video') && !me.camOff && !me.meeting, item: me.item, ride: me.ride } : {};
     send({ t: 'join', ...profile, ...(me ? { name: me.name, look: me.look } : {}), ...where });
   };
   ws.onclose = (e) => {
@@ -232,7 +233,7 @@ function connect(profile) {
       if (p) { p.look = m.look; p.name = m.name; }
     } else if (m.t === 'state') {
       const p = players.get(m.id);
-      if (p) norm(Object.assign(p, { status: m.status, muted: m.muted, camOff: m.camOff, micDown: !!m.micDown, item: m.item, ride: m.ride, screen: m.screen, dance: m.dance, rec: m.rec }));
+      if (p) norm(Object.assign(p, { status: m.status, muted: m.muted, camOff: m.camOff, micDown: !!m.micDown, hasCam: !!m.hasCam, item: m.item, ride: m.ride, screen: m.screen, dance: m.dance, rec: m.rec }));
     } else if (m.t === 'dm') {
       const thread = dmThreads.get(m.from) || [];
       thread.push({ mine: false, text: m.text });
@@ -330,9 +331,28 @@ function markSpeech(track) {
   if (track?.kind !== 'audio') return;
   try { track.contentHint = 'speech'; } catch { /* older browsers */ }
 }
+function markPicture(track) {
+  if (track?.kind !== 'video') return;
+  try { track.contentHint = 'motion'; } catch { /* older browsers */ }
+}
+async function openCamera(audioToo) {
+  const tries = audioToo
+    ? [{ audio: MIC_AUDIO, video: CAMERA_VIDEO }, { audio: MIC_AUDIO, video: true }]
+    : [{ video: CAMERA_VIDEO }, { video: true }];
+  let denied = false;
+  for (const constraints of tries) {
+    if (denied) break;
+    try { return await navigator.mediaDevices.getUserMedia(constraints); }
+    catch (err) {
+      if (isMediaDenied(err)) denied = true;
+    }
+  }
+  return null;
+}
 async function acquireMedia() {
   if (!navigator.mediaDevices?.getUserMedia) return null; // needs https or localhost
-  try { return await navigator.mediaDevices.getUserMedia({ audio: MIC_AUDIO, video: { width: 320, height: 240 } }); } catch { /* try sound only */ }
+  const both = await openCamera(true);
+  if (both) return both;
   try { return await navigator.mediaDevices.getUserMedia({ audio: MIC_AUDIO }); } catch { return null; }
 }
 function liveTrack(kind) {
@@ -362,6 +382,7 @@ function adoptStream(stream) {
   localStream = stream;
   for (const t of stream.getTracks()) {
     markSpeech(t);
+    markPicture(t);
     markTrack(t);
     if (t.kind === 'audio') hadMic = true;
     if (t.kind === 'video') hadCam = true;
@@ -369,7 +390,7 @@ function adoptStream(stream) {
   stopLeftoverTracks(previous, stream);
   if (liveTrack('audio')) lastAudioOpen = Date.now();
   if (liveTrack('video')) lastVideoOpen = Date.now();
-  if (liveTrack('audio') && me) { me.micDown = false; me.mediaCause = ''; }
+  noteCaptureResult();
   rtc.setLocalStream(stream);
   const preview = myTile.querySelector('video');
   if (preview.srcObject !== stream) preview.srcObject = stream;
@@ -388,6 +409,7 @@ function installTrack(kind, track) {
   }
   localStream.addTrack(track);
   markSpeech(track);
+  markPicture(track);
   markTrack(track);
   if (kind === 'audio') hadMic = true;
   else hadCam = true;
@@ -395,6 +417,16 @@ function installTrack(kind, track) {
   rtc.replaceOutgoingTrack(kind, track);
   const preview = myTile.querySelector('video');
   if (preview.srcObject !== localStream) preview.srcObject = localStream;
+  if (preview?.paused && preview.srcObject) preview.play?.().catch(() => {});
+}
+function noteCaptureResult() {
+  if (!me) return;
+  if (liveTrack('audio')) me.micDown = false;
+  if (liveTrack('video')) me.camDown = false;
+  else me.camDown = true;
+  if (!me.micDown && !me.camDown) me.mediaCause = '';
+  else if (me.camDown && !hadCam && !me.mediaCause) me.mediaCause = 'unavailable';
+  else if (me.micDown && !hadMic && !me.mediaCause) me.mediaCause = 'unavailable';
 }
 function refreshDeviceWarning() {
   const el = $('deviceWarn');
@@ -475,27 +507,42 @@ async function reacquireOnce({ audio = false, video = false }, manual) {
   return ok;
 }
 async function takeDevice(kind) {
-  const constraints = kind === 'audio'
-    ? { audio: MIC_AUDIO }
-    : { video: { width: 320, height: 240 } };
+  const attempts = kind === 'audio' ? [{ audio: MIC_AUDIO }] : [{ video: CAMERA_VIDEO }, { video: true }];
+  let stream = null;
+  let lastErr = null;
+  for (const constraints of attempts) {
+    try { stream = await navigator.mediaDevices.getUserMedia(constraints); break; }
+    catch (err) { lastErr = err; if (isMediaDenied(err)) break; }
+  }
+  if (!stream) {
+    console.warn(`${kind} reconnect failed`, lastErr);
+    if (me) {
+      if (kind === 'audio') { me.micDown = true; me.mediaCause = hadMic ? 'disconnected' : 'unavailable'; }
+      else {
+        me.camDown = true;
+        if (!hadCam && !me.mediaCause) me.mediaCause = 'unavailable';
+      }
+    } else if (kind === 'audio') pendingNoMic = true;
+    return false;
+  }
   try {
-    const stream = await navigator.mediaDevices.getUserMedia(constraints);
     const track = stream.getTracks().find((t) => t.kind === kind);
     stream.getTracks().forEach((t) => { if (t !== track) { try { t.stop(); } catch { /* ignore */ } } });
     if (!track) throw new Error('no track');
     installTrack(kind, track);
     if (me) {
       if (kind === 'audio') { me.micDown = false; me.mediaCause = ''; }
-      else me.camDown = false;
+      else { me.camDown = false; if (liveTrack('audio')) me.mediaCause = ''; }
     }
     if (kind === 'audio') pendingNoMic = false;
     return true;
   } catch (err) {
     console.warn(`${kind} reconnect failed`, err);
+    stream.getTracks().forEach((t) => { try { t.stop(); } catch { /* ignore */ } });
     if (me) {
       if (kind === 'audio') { me.micDown = true; me.mediaCause = hadMic ? 'disconnected' : 'unavailable'; }
       else me.camDown = true;
-    } else if (kind === 'audio') pendingNoMic = true;
+    }
     return false;
   }
 }
@@ -527,6 +574,7 @@ function applyMedia() {
   localStream?.getVideoTracks().forEach((t) => { t.enabled = !me.camOff; });
   const preview = myTile.querySelector('video');
   if (preview.srcObject !== localStream) preview.srcObject = localStream;
+  if (hasCam && !me.camOff && preview?.paused) preview.play?.().catch(() => {});
   myTile.classList.toggle('novideo', !hasCam || me.camOff);
   myTile.querySelector('.initial').textContent = (me.name || '?')[0].toUpperCase();
   myTile.querySelector('.initial').style.background = me.look.shirt;
@@ -535,7 +583,7 @@ function applyMedia() {
   mic.textContent = !hasMic && !quiet ? 'No mic' : me.muted || quiet ? 'Mic off' : 'Mic on';
   cam2.textContent = !hasCam && !quiet ? 'No camera' : me.camOff || quiet ? 'Camera off' : 'Camera on';
   mic.title = !hasMic && !quiet ? 'Click to reconnect your microphone' : 'Turn your microphone on or off';
-  cam2.title = !hasCam && !quiet && (hadCam || me.camDown) ? 'Click to reconnect your camera' : 'Turn your camera on or off';
+  cam2.title = !hasCam && !quiet ? 'Click to turn your camera on' : 'Turn your camera on or off';
   myTile.classList.toggle('nomic', !!me.micDown && !quiet);
   mic.classList.toggle('off', me.muted || quiet || !hasMic);
   cam2.classList.toggle('off', me.camOff || quiet || !hasCam);
@@ -558,7 +606,7 @@ function applyMedia() {
   $('btnSound').classList.toggle('off', sound.isMuted());
   refreshDeviceWarning();
 }
-function sendState() { send({ t: 'state', status: me.status, muted: me.muted, camOff: me.camOff, micDown: !!me.micDown, item: me.item, ride: me.ride, screen: me.screen || null, dance: !!me.dance, rec: recorder.active() }); }
+function sendState() { send({ t: 'state', status: me.status, muted: me.muted, camOff: me.camOff, micDown: !!me.micDown, hasCam: !!liveTrack('video') && !me.camOff && !me.meeting, item: me.item, ride: me.ride, screen: me.screen || null, dance: !!me.dance, rec: recorder.active() }); }
 
 // ---------- dancing, sound and decorating ----------
 function setDance(on) {
@@ -795,9 +843,19 @@ function toggleCallDebug() {
     const shared = music.debug();
     const lines = ['Call debug  ·  Ctrl+Shift+D hides this', ''];
     if (!calls.length) lines.push('No voice calls right now.');
+    lines.push(calls[0]?.turn ? 'TURN relay: in use.' : 'TURN relay: not configured (STUN only). One-way calls stay down until a relay is set.');
     for (const row of calls) {
       lines.push(`${row.id}  ${row.connection}/${row.ice}  ${row.signaling}  gen ${row.gen}${row.initiator ? '  caller' : ''}`);
       lines.push(`  in ${row.bytesIn} bytes   out ${row.bytesOut} bytes   ${row.reconnecting ? 'reconnecting' : 'steady'}   tries ${row.attempts}`);
+      lines.push(`  video in ${row.videoInFrames} frames / ${row.videoInBytes} bytes   out ${row.videoOutFrames} frames / ${row.videoOutBytes} bytes`);
+      const vid = [
+        row.sendingVideo ? 'sending camera' : 'camera off',
+        row.sendingScreen ? 'sending screen' : '',
+        row.expectingVideo ? 'they have camera' : '',
+        row.remoteScreen ? 'their screen' : '',
+        row.videoReconnecting ? 'reconnecting video' : '',
+      ].filter(Boolean).join('  ');
+      lines.push(`  ${vid}`);
     }
     lines.push('', shared.sharing ? 'Sharing music.' : 'Not sharing music.');
     for (const row of shared.peers || []) lines.push(`music ${row.id}  ${row.state}/${row.ice}  gen ${row.gen}`);
@@ -886,8 +944,8 @@ async function submitItem() {
   if (panel === mine) renderDecorPanel();
 }
 
-// Screen sharing: everyone you are currently talking to sees it. Calls restart
-// for a moment so the screen can be added to (or taken out of) them.
+// Screen sharing: everyone you are talking to sees it, including anyone who
+// walks into earshot afterwards. The call stays up; the screen is added to it.
 let screenStream = null;
 async function startShare() {
   if (!navigator.mediaDevices?.getDisplayMedia) return logChat(null, "This browser can't share a screen here (it needs https or localhost).");
@@ -895,7 +953,9 @@ async function startShare() {
   try { stream = await navigator.mediaDevices.getDisplayMedia({ video: true }); } catch { return; } // they cancelled the picker
   if (me.meeting) { stream.getTracks().forEach((t) => t.stop()); return; }
   screenStream = stream;
-  stream.getVideoTracks()[0].addEventListener('ended', stopShare); // the browser's own "Stop sharing" bar
+  const track = stream.getVideoTracks()[0];
+  try { track.contentHint = 'detail'; } catch { /* older browsers */ }
+  track.addEventListener('ended', stopShare); // the browser's own "Stop sharing" bar
   rtc.setScreenStream(stream);
   me.screen = stream.id;
   sendState();
@@ -919,7 +979,7 @@ $('btnMic').onclick = () => {
 };
 $('btnCam').onclick = () => {
   if (!me) return;
-  if (!liveTrack('video') && (hadCam || me.camDown)) { reacquire({ video: true }, true); return; }
+  if (!liveTrack('video')) { reacquire({ video: true }, true); return; }
   me.camOff = !me.camOff; applyMedia(); sendState();
 };
 $('deviceWarn').onclick = () => {
@@ -947,12 +1007,13 @@ async function setStatus(status) {
     await enqueueMedia(async () => {
       const stream = await acquireMedia();
       if (!stream) {
-        if (me) { me.micDown = true; me.mediaCause = 'unavailable'; sendState(); refreshDeviceWarning(); }
+        if (me) { me.micDown = true; me.camDown = true; me.mediaCause = 'unavailable'; sendState(); refreshDeviceWarning(); }
         return;
       }
       if (me.meeting) { stream.getTracks().forEach((t) => { t.__hqIgnoreEnd = true; t.stop(); }); return; }
       adoptStream(stream);
       applyMedia();
+      void rtc.replaceOutgoingTrack();
     });
   }
 }
@@ -1197,14 +1258,17 @@ $('joinForm').onsubmit = async (e) => {
   await enqueueMedia(async () => {
     const stream = await acquireMedia();
     if (!stream) {
-      if (me) { me.micDown = true; me.mediaCause = 'unavailable'; sendState(); }
+      if (me) { me.micDown = true; me.camDown = true; me.mediaCause = 'unavailable'; sendState(); }
       else pendingNoMic = true;
       refreshDeviceWarning();
       return;
     }
     if (me?.meeting) { stream.getTracks().forEach((t) => { t.__hqIgnoreEnd = true; t.stop(); }); return; }
     adoptStream(stream);
-    rtc.closeAll(); // calls already under way restart with our mic and camera
+    // Put the microphone and camera on calls that were opened while the
+    // browser was still asking. Hanging those calls up raced the answer and
+    // left the other person with a call that never came back.
+    await rtc.replaceOutgoingTrack();
     if (me) { me.micDown = false; applyMedia(); sendState(); }
   });
 };

@@ -14,6 +14,17 @@ export const MIC_AUDIO = {
   channelCount: { ideal: 1 },
 };
 
+// A talking-head picture. ideal (never exact) so a camera that cannot do
+// 640×360 still opens; the sender cap below is what keeps the bitrate down.
+export const CAMERA_VIDEO = {
+  width: { ideal: 640 },
+  height: { ideal: 360 },
+  frameRate: { ideal: 24 },
+};
+
+export const CAMERA_MAX_BITRATE = 450000;
+export const SCREEN_MAX_BITRATE = 1200000;
+
 // Speech Opus. In-band FEC repairs loss, DTX stays quiet when nobody is talking,
 // and the cap keeps a noisy room from flooding the link. ptime is left alone:
 // forcing a tiny packet time is a common cause of choppy, robotic audio.
@@ -169,11 +180,108 @@ export function tuneVoiceSdp(sdp) {
   }).join(nl);
 }
 
-// The face to show in the tile. Prefer the stream that actually carries a
-// voice, so a screen (or a video-only stream that arrived first) cannot
-// become the only thing we try to listen to.
+// How hard to push a camera or a shared screen on one peer connection.
+// More people means more encoders (this is a mesh), so the picture gets
+// smaller instead of one weak link dropping frames entirely.
+export function videoEncode({ peers = 1, screen = false } = {}) {
+  const n = Math.max(1, peers | 0);
+  const scale = n >= 6 ? 2 : n >= 3 ? 1.5 : 1;
+  const base = screen ? SCREEN_MAX_BITRATE : CAMERA_MAX_BITRATE;
+  return {
+    maxBitrate: Math.round(base / scale),
+    scaleResolutionDownBy: scale,
+    degradationPreference: screen ? 'maintain-resolution' : 'maintain-framerate',
+  };
+}
+
+// A connected call can still have a dead picture: audio and RTCP keep the
+// candidate-pair counters moving, so the audio stall check never fires.
+// 'renegotiate' puts the current camera back into the offer. Then ICE restart,
+// then a new peer connection. A local offer nobody answered is rebuilt: the
+// other side still has the old call, and rolling back would cross with a late
+// answer for the same attempt.
+export function videoHealAction({
+  connectionState = 'new',
+  signalingState = 'stable',
+  offerPendingMs = 0,
+  sending = false,
+  expecting = false,
+  outboundMoved = true,
+  inboundMoved = true,
+  stalledForMs = 0,
+  attempts = 0,
+} = {}) {
+  if (connectionState !== 'connected' && connectionState !== 'completed') return 'none';
+  if ((signalingState === 'have-local-offer' || signalingState === 'have-local-pranswer') && offerPendingMs >= 8000) {
+    return 'recreate';
+  }
+  const outboundStuck = !!sending && outboundMoved === false && stalledForMs >= 6000;
+  const inboundStuck = !!expecting && inboundMoved === false && stalledForMs >= 6000;
+  if (!outboundStuck && !inboundStuck) return 'none';
+  const n = attempts | 0;
+  if (n <= 0) return 'renegotiate';
+  if (n === 1) return 'restart';
+  return 'recreate';
+}
+
+// One video counter (frames out, frames decoded). The first sample only
+// remembers the value. A later sample that has not grown, while we are
+// actually sending or expecting a picture, is a stall once stallMs has passed.
+export function counterStalled({ active = false, value = 0, last = null, since = 0, now = 0, stallMs = 6000 } = {}) {
+  const current = Number(value) || 0;
+  if (!active) return { stalled: false, last: current, since: 0 };
+  if (last == null || current > last) return { stalled: false, last: current, since: now };
+  const started = since || now;
+  return { stalled: now - started >= stallMs, last, since: started };
+}
+
+const RECOVERY_RANK = { none: 0, wait: 0, renegotiate: 1, restart: 2, recreate: 3 };
+
+export function strongerRecovery(a, b) {
+  const left = RECOVERY_RANK[a] || 0;
+  const right = RECOVERY_RANK[b] || 0;
+  if (right > left) return b || 'none';
+  return a || 'none';
+}
+
+// The face to show in the tile. A live picture wins, including one that is
+// not on the same stream as the voice. The screen is left out when its id
+// is known. A voice with no picture is only a fallback for the stream list.
 export function pickFaceStream(streams, screenId) {
   const list = [...(streams || [])].filter((s) => s && s.id !== screenId);
   const live = (s, kind) => s[`get${kind}Tracks`]?.().some((t) => t && t.readyState !== 'ended');
-  return list.find((s) => live(s, 'Audio')) || list.find((s) => live(s, 'Video')) || null;
+  return list.find((s) => live(s, 'Video') && live(s, 'Audio'))
+    || list.find((s) => live(s, 'Video'))
+    || list.find((s) => live(s, 'Audio'))
+    || null;
+}
+
+// The camera track itself. `loose` is a track that arrived with no stream
+// (ontrack with an empty streams list, which is what replaceTrack produces
+// when the sender was never given a stream).
+export function pickCameraTrack(streams, { screenId = null, loose = [] } = {}) {
+  const list = [...(streams || [])].filter((s) => s && (!screenId || s.id !== screenId));
+  const seen = new Set();
+  const found = [];
+  const add = (t) => {
+    if (!t || t.kind === 'audio' || t.readyState === 'ended') return;
+    const key = t.id || t;
+    if (seen.has(key)) return;
+    seen.add(key);
+    found.push(t);
+  };
+  const liveVideo = (s) => (s.getVideoTracks?.() || []).some((t) => t && t.readyState !== 'ended');
+  const liveAudio = (s) => (s.getAudioTracks?.() || []).some((t) => t && t.readyState !== 'ended');
+  const ranked = [...list].sort((a, b) => {
+    const score = (s) => (liveVideo(s) ? 2 : 0) + (liveVideo(s) && liveAudio(s) ? 1 : 0);
+    return score(b) - score(a);
+  });
+  for (const s of ranked) for (const t of s.getVideoTracks?.() || []) add(t);
+  for (const t of loose || []) add(t);
+  return found.find((t) => t.muted === false) || found[0] || null;
+}
+
+// Video m-lines are always camera, then screen. Index 0 is the face.
+export function slotForVideoIndex(index) {
+  return (index | 0) > 0 ? 'screen' : 'camera';
 }

@@ -2,10 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { iceAction } from './media-health.js';
 import {
-  glareAction, linkState, mediaHealAction, nextRecoveryDelay, offerGeneration,
-  pickFaceStream, proximityHold, retryDelayMs, sanitizeIceServers, signalCurrent,
-  tuneVoiceSdp, voiceLevel,
+  CAMERA_VIDEO, counterStalled, glareAction, linkState, mediaHealAction, nextRecoveryDelay,
+  offerGeneration, pickCameraTrack, pickFaceStream, proximityHold, retryDelayMs,
+  sanitizeIceServers, signalCurrent, slotForVideoIndex, strongerRecovery, tuneVoiceSdp,
+  videoEncode, videoHealAction, voiceLevel,
 } from './call-health.js';
+import { SIGNAL_SLACK, spatiallyNear } from './world.js';
 
 test('connection state follows whichever side is worse', () => {
   assert.equal(linkState('connected', 'connected'), 'connected');
@@ -109,16 +111,96 @@ test('voice opus asks for FEC, DTX and a speech bitrate without touching ptime',
   assert.equal(tuneVoiceSdp(''), '');
 });
 
-test('the face stream is the one carrying a voice, not the screen', () => {
-  const screen = { id: 'screen', getAudioTracks: () => [], getVideoTracks: () => [{ readyState: 'live' }] };
+test('the face stream is a live picture, and the screen is left out of the tile', () => {
+  const screen = { id: 'screen', getAudioTracks: () => [], getVideoTracks: () => [{ id: 'sv', kind: 'video', readyState: 'live' }] };
   const voice = {
     id: 'voice',
-    getAudioTracks: () => [{ readyState: 'live' }],
-    getVideoTracks: () => [{ readyState: 'ended' }],
+    getAudioTracks: () => [{ id: 'a', kind: 'audio', readyState: 'live' }],
+    getVideoTracks: () => [{ id: 'old', kind: 'video', readyState: 'ended' }],
+  };
+  const camera = {
+    id: 'cam',
+    getAudioTracks: () => [],
+    getVideoTracks: () => [{ id: 'cv', kind: 'video', readyState: 'live', muted: false }],
   };
   assert.equal(pickFaceStream([screen, voice], 'screen'), voice);
-  assert.equal(pickFaceStream([screen, voice], null).id, 'voice');
+  assert.equal(pickFaceStream([screen, voice, camera], 'screen'), camera);
   assert.equal(pickFaceStream([screen], 'screen'), null);
+  assert.equal(pickCameraTrack([screen, voice, camera], { screenId: 'screen' }).id, 'cv');
+  const loose = { id: 'loose', kind: 'video', readyState: 'live', muted: true };
+  assert.equal(pickCameraTrack([voice], { screenId: 'screen', loose: [loose] }).id, 'loose');
+  assert.equal(pickCameraTrack([screen], { screenId: 'screen' }), null);
+  const audible = { id: 'heard', kind: 'video', readyState: 'live', muted: false };
+  assert.equal(pickCameraTrack([], { loose: [loose, audible] }).id, 'heard');
+});
+
+test('the camera is the first video m-line and the screen is the second', () => {
+  assert.equal(slotForVideoIndex(0), 'camera');
+  assert.equal(slotForVideoIndex(1), 'screen');
+  assert.equal(slotForVideoIndex(-1), 'camera');
+});
+
+test('a frozen picture is renegotiated, then restarted, then rebuilt', () => {
+  const stuck = {
+    connectionState: 'connected', sending: true, expecting: false,
+    outboundMoved: false, inboundMoved: true, stalledForMs: 6000, attempts: 0,
+  };
+  assert.equal(videoHealAction(stuck), 'renegotiate');
+  assert.equal(videoHealAction({ ...stuck, attempts: 1 }), 'restart');
+  assert.equal(videoHealAction({ ...stuck, attempts: 2 }), 'recreate');
+  assert.equal(videoHealAction({ ...stuck, outboundMoved: true }), 'none');
+  assert.equal(videoHealAction({ ...stuck, stalledForMs: 5999 }), 'none');
+  assert.equal(videoHealAction({ ...stuck, sending: false, expecting: false }), 'none');
+  assert.equal(videoHealAction({
+    connectionState: 'connected', sending: false, expecting: true,
+    outboundMoved: true, inboundMoved: false, stalledForMs: 6000, attempts: 0,
+  }), 'renegotiate');
+  assert.equal(videoHealAction({
+    connectionState: 'connected', signalingState: 'have-local-offer', offerPendingMs: 8000,
+  }), 'recreate');
+  assert.equal(videoHealAction({
+    connectionState: 'connected', signalingState: 'have-local-offer', offerPendingMs: 7999,
+    sending: false,
+  }), 'none');
+  assert.equal(videoHealAction({ ...stuck, connectionState: 'disconnected' }), 'none');
+  assert.equal(strongerRecovery('none', 'renegotiate'), 'renegotiate');
+  assert.equal(strongerRecovery('restart', 'renegotiate'), 'restart');
+  assert.equal(strongerRecovery('recreate', 'restart'), 'recreate');
+});
+
+test('a video counter is a stall only after it has stopped growing', () => {
+  const first = counterStalled({ active: true, value: 0, last: null, now: 1000 });
+  assert.equal(first.stalled, false);
+  const growing = counterStalled({ active: true, value: 5, last: 4, since: 1000, now: 9000 });
+  assert.equal(growing.stalled, false);
+  const frozen = counterStalled({ active: true, value: 4, last: 4, since: 1000, now: 7000 });
+  assert.equal(frozen.stalled, true);
+  assert.equal(counterStalled({ active: false, value: 0, last: 0, since: 0, now: 9000 }).stalled, false);
+});
+
+test('camera capture asks for a modest picture and senders scale it down for a crowd', () => {
+  assert.equal(CAMERA_VIDEO.width.ideal, 640);
+  assert.equal(CAMERA_VIDEO.height.ideal, 360);
+  assert.equal(CAMERA_VIDEO.frameRate.ideal, 24);
+  assert.equal(CAMERA_VIDEO.width.exact, undefined);
+  const one = videoEncode({ peers: 1 });
+  const crowd = videoEncode({ peers: 6 });
+  assert.equal(one.scaleResolutionDownBy, 1);
+  assert.equal(one.degradationPreference, 'maintain-framerate');
+  assert.ok(one.maxBitrate > 0 && one.maxBitrate <= 450000);
+  assert.ok(crowd.scaleResolutionDownBy > one.scaleResolutionDownBy);
+  assert.ok(crowd.maxBitrate < one.maxBitrate);
+  const screen = videoEncode({ peers: 1, screen: true });
+  assert.equal(screen.degradationPreference, 'maintain-resolution');
+  assert.ok(screen.maxBitrate > one.maxBitrate);
+});
+
+test('call signals are still relayed a step past where the call itself hangs up', () => {
+  assert.ok(SIGNAL_SLACK >= 4);
+  const a = { x: 0, y: 0 };
+  const b = { x: 0, y: 8 };
+  assert.equal(spatiallyNear(a, b, 2), false);
+  assert.equal(spatiallyNear(a, b, SIGNAL_SLACK), true);
 });
 
 test('ice servers are reduced to stun and turn entries', () => {

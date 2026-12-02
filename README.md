@@ -83,7 +83,9 @@ Changing the map never touches people's logins, characters or desk designs: thos
 
 The distances are at the top of `public/world.js`.
 
-If a microphone or camera unplugs, that person sees a warning they can click to reconnect, and the town tries the default microphone again on the calls already open. Other people see "no mic" on their name instead of silence with no explanation. A call that goes quiet tries an ICE restart, then builds a fresh connection on its own. You do not have to reload. While that is happening the town shows **Reconnecting audio…**. Ctrl+Shift+D opens a small panel with each call's connection state.
+If a microphone or camera unplugs, that person sees a warning they can click to reconnect, and the town tries again on the calls already open. Other people see "no mic" on their name instead of silence with no explanation. A call that goes quiet tries an ICE restart, then builds a fresh connection on its own. You do not have to reload. While that is happening the town shows **Reconnecting audio…**.
+
+A camera that only some people can see is repaired the same way. The picture is attached to every call, including people who walk up while it is already on, and a shared screen stays on its own video line so it cannot take the place of the camera. If the frames stop while the call still looks connected, the town renegotiates, then restarts ICE, then builds a fresh connection, and shows **Reconnecting video…**. The camera is asked for at about 640×360 and 24 frames a second, and is scaled down when several people are in the conversation so a weak link loses detail instead of the picture. If the browser did not get the camera the first time, the Camera button asks again. Ctrl+Shift+D opens a small panel with each call's connection state and its video frames in and out. With no TURN relay configured the panel says so: those calls stay on STUN only.
 
 ## The arcade
 
