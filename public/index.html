@@ -27,7 +27,7 @@
   button, input, textarea { font: inherit; color: inherit; }
   button { cursor: pointer; }
 
-  #videos { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; z-index: 5; max-width: 90vw; }
+  #videos { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; z-index: 8; max-width: 90vw; }
   .tile { position: relative; width: 132px; height: 99px; border-radius: 10px; overflow: hidden; background: #0e0c1c; border: 2px solid var(--line); flex: none; }
   .tile video { width: 100%; height: 100%; object-fit: cover; display: block; }
   .tile.me video { transform: scaleX(-1); }
@@ -38,12 +38,86 @@
   .tile.muted .nm::after { content: " · muted"; color: #ff9aa2; }
   .tile.nomic .nm::after { content: " · no mic"; color: #ffb020; }
 
-  #screens { position: fixed; top: 124px; left: 50%; transform: translateX(-50%); z-index: 5; display: flex; gap: 10px; align-items: flex-start; max-width: 96vw; }
-  .screen { position: relative; width: min(46vw, 640px); border-radius: 12px; overflow: hidden; border: 2px solid var(--accent); background: #000; cursor: zoom-in; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
-  .screen.big { width: min(94vw, 150vh); cursor: zoom-out; }
-  .screen video { width: 100%; display: block; }
-  .screen .nm { position: absolute; left: 8px; top: 8px; font-size: 12px; background: rgba(0,0,0,.65); padding: 2px 8px; border-radius: 6px; }
-  body.quiet #screens { display: none; }
+  /* A remote screen. Large fills the space under the cameras and above the
+     bottom bar. The picture itself does not take clicks, so the map still
+     works; the buttons do. Shrink parks it in a corner. Hide is local only. */
+  #screens { position: fixed; z-index: 6; width: 0; height: 0; overflow: visible; pointer-events: none; }
+  #screens .screen-panel { display: none; }
+  #screens[data-mode] .screen-panel { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 0; }
+  #screens[data-mode="large"] .screen-panel {
+    position: fixed; top: 124px; left: 8px; right: 8px; bottom: 92px; pointer-events: none;
+  }
+  #screens[data-mode="mini"] .screen-panel {
+    position: fixed; right: 12px; bottom: 96px; width: min(300px, calc(100vw - 24px)); pointer-events: auto;
+  }
+  #screens[data-mode="hidden"] .screen-panel {
+    position: fixed; left: -8000px; top: 0; width: 640px; height: 360px; pointer-events: none;
+  }
+  .screen-toolbar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 6px; background: rgba(15,12,30,.94); border: 1px solid var(--line); border-radius: 12px;
+    pointer-events: auto; flex: none;
+  }
+  .screen-tabs { display: flex; gap: 6px; overflow-x: auto; min-width: 0; flex: 1 1 140px; }
+  .screen-tabs[hidden] { display: none; }
+  .screen-controls { display: flex; flex-wrap: wrap; gap: 6px; flex: none; }
+  .screen-controls button, .screen-tabs button, .screen-restore {
+    border: 1px solid var(--line); background: #2d2752; border-radius: 8px; padding: 6px 10px;
+    font: inherit; color: inherit; white-space: nowrap;
+  }
+  .screen-tabs button { max-width: min(220px, 46vw); overflow: hidden; text-overflow: ellipsis; }
+  .screen-controls button:hover, .screen-tabs button:hover, .screen-restore:hover { background: #383066; }
+  .screen-tabs button[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .screen-frame {
+    position: relative; background: #000; border: 2px solid var(--accent); border-radius: 12px;
+    overflow: hidden; box-shadow: 0 10px 40px rgba(0,0,0,.45); min-height: 0;
+  }
+  #screens[data-mode="large"] .screen-frame { flex: 1 1 auto; }
+  #screens[data-mode="mini"] .screen-frame { flex: none; width: 100%; height: 200px; cursor: zoom-in; }
+  #screens[data-mode="hidden"] .screen-frame { flex: 1 1 auto; height: 100%; }
+  .screen-frame video {
+    position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; display: block;
+  }
+  #screens[data-mode="large"] .screen-frame,
+  #screens[data-mode="large"] .screen-frame video { pointer-events: none; }
+  .screen-frame .nm {
+    position: absolute; left: 8px; top: 8px; font-size: 12px; background: rgba(0,0,0,.65);
+    padding: 2px 8px; border-radius: 6px; max-width: calc(100% - 16px); overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; pointer-events: none;
+  }
+  .screen-restore[hidden] { display: none !important; }
+  #screens[data-mode="hidden"] .screen-restore:not([hidden]) {
+    position: fixed; right: 12px; bottom: 96px; display: inline-flex; pointer-events: auto;
+    max-width: calc(100vw - 24px); z-index: 1;
+  }
+  .screen-panel:fullscreen, .screen-panel:-webkit-full-screen,
+  #screens[data-mode] .screen-panel:fullscreen, #screens[data-mode] .screen-panel:-webkit-full-screen {
+    display: flex !important; flex-direction: column; gap: 6px; box-sizing: border-box;
+    position: fixed !important; inset: 0 !important; top: 0 !important; right: 0 !important; bottom: 0 !important; left: 0 !important;
+    width: 100% !important; height: 100% !important; max-width: none !important;
+    padding: 8px; background: #000; pointer-events: auto;
+  }
+  .screen-panel:fullscreen .screen-frame, .screen-panel:-webkit-full-screen .screen-frame,
+  #screens[data-mode] .screen-panel:fullscreen .screen-frame,
+  #screens[data-mode] .screen-panel:-webkit-full-screen .screen-frame {
+    flex: 1 1 auto !important; height: auto !important; min-height: 0 !important; width: auto !important;
+    pointer-events: auto;
+  }
+  .screen-panel:fullscreen .screen-frame video, .screen-panel:-webkit-full-screen .screen-frame video {
+    position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: auto;
+  }
+  #myScreen {
+    position: fixed; z-index: 7; left: 12px; bottom: 96px; width: min(220px, calc(100vw - 24px));
+    display: none; flex-direction: column; gap: 6px; padding: 6px;
+    background: rgba(15,12,30,.94); border: 2px solid var(--accent); border-radius: 12px;
+    box-shadow: 0 10px 40px rgba(0,0,0,.5);
+  }
+  #myScreen.on { display: flex; }
+  #myScreen[hidden] { display: none !important; }
+  #myScreen video { width: 100%; height: 112px; object-fit: contain; background: #000; border-radius: 8px; display: block; }
+  #myScreen .nm { font-size: 12px; color: var(--muted); }
+  #myScreen button.stop { background: var(--danger); border: 0; border-radius: 8px; padding: 7px 10px; font-weight: 700; color: #fff; }
+  body.quiet #screens, body.quiet #myScreen { display: none !important; }
   #toolbar button.sharing { background: var(--accent); border-color: var(--accent); color: #fff; }
   #banner { position: fixed; top: 0; left: 0; right: 0; z-index: 6; background: var(--danger); color: #fff; text-align: center; padding: 8px 12px; font-weight: 600; display: none; }
   #deviceWarn { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 26; background: #d97706; color: #fff; border: 0; border-radius: 999px; padding: 8px 16px; font-weight: 700; max-width: min(560px, calc(100vw - 24px)); text-align: center; box-shadow: 0 6px 20px rgba(0,0,0,.35); }
@@ -60,7 +134,7 @@
   #chatlog div { background: rgba(15,12,30,.72); padding: 3px 9px; border-radius: 8px; width: fit-content; max-width: 100%; overflow-wrap: anywhere; }
   #chatlog b { color: #c9b8ff; font-weight: 600; }
 
-  #toolbar { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; background: rgba(28,23,52,.95); border: 1px solid var(--line); padding: 9px; border-radius: 16px; z-index: 5; max-width: calc(100vw - 20px); }
+  #toolbar { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; background: rgba(28,23,52,.95); border: 1px solid var(--line); padding: 9px; border-radius: 16px; z-index: 8; max-width: calc(100vw - 20px); }
   #toolbar button { border: 1px solid var(--line); background: #2d2752; border-radius: 10px; padding: 9px 13px; white-space: nowrap; }
   #toolbar button:hover { background: #383066; }
   #toolbar button.off { background: #4a2233; border-color: #7a3346; color: #ffb3ba; }
@@ -73,7 +147,7 @@
   #status button.on[data-status=meeting] { background: var(--danger); border-color: var(--danger); color: #fff; }
   #status button.on[data-status=busy] { background: #d97706; border-color: #d97706; color: #fff; }
   #toolbar button[hidden] { display: none; }
-  #where { position: fixed; top: 12px; left: 14px; z-index: 5; background: rgba(15,12,30,.8); border: 1px solid var(--line); padding: 6px 12px; border-radius: 999px; font-weight: 600; display: none; }
+  #where { position: fixed; top: 12px; left: 14px; z-index: 8; background: rgba(15,12,30,.8); border: 1px solid var(--line); padding: 6px 12px; border-radius: 999px; font-weight: 600; display: none; }
   body.quiet #where { top: 48px; }
   .chips button.sel { background: var(--accent); border-color: var(--accent); }
   #chatInput { width: 220px; min-width: 80px; background: #15122a; border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; }
@@ -173,8 +247,17 @@
   @media (max-width: 760px) {
     #chatInput { width: 90px; }
     #toolbar { flex-wrap: wrap; justify-content: center; }
-
     .tile { width: 96px; height: 72px; }
+    #screens[data-mode="large"] .screen-panel { top: 96px; left: 6px; right: 6px; bottom: 150px; }
+    #screens[data-mode="mini"] .screen-panel,
+    #screens[data-mode="hidden"] .screen-restore:not([hidden]),
+    #myScreen { bottom: 150px; }
+    #screens[data-mode="mini"] .screen-panel,
+    #myScreen.on { width: min(300px, calc(50vw - 18px)); }
+    .screen-controls button, .screen-tabs button, .screen-restore { padding: 6px 8px; font-size: 13px; }
+  }
+  @media (max-height: 520px) {
+    #screens[data-mode="large"] .screen-panel { top: 78px; bottom: 72px; }
   }
 </style>
 </head>

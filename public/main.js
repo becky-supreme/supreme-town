@@ -8,8 +8,8 @@ import { avatarBoxes, OUTFITS, HAIRSTYLES } from './avatar.js';
 import { createRTC } from './rtc.js';
 import { createMusic } from './music.js';
 import { createArcade } from './arcade.js';
-import { deviceStillPresent, deviceWarning, isMediaDenied, lossFromTrack, shouldReplaceDevice } from './media-health.js';
-import { CAMERA_VIDEO, MIC_AUDIO } from './call-health.js';
+import { deviceStillPresent, deviceWarning, isMediaDenied, isShareCancelled, lossFromTrack, shouldReplaceDevice } from './media-health.js';
+import { CAMERA_VIDEO, MIC_AUDIO, SCREEN_VIDEO, markScreenTrack } from './call-health.js';
 import { allowThrow, burstDone, confettiCaption, createBurst, pickConfettiTarget, placeBurst } from './confetti.js';
 
 const $ = (id) => document.getElementById(id);
@@ -109,6 +109,7 @@ const rtc = createRTC({
   screens: $('screens'),
   onStatus: (on) => { const el = $('audioHint'); if (el) el.hidden = !on; },
   onVideo: (on) => { const el = $('videoHint'); if (el) el.hidden = !on; },
+  onStopShare: () => stopShare(),
 });
 
 // Recording a call to your own computer (see recorder.js). Everyone you can hear
@@ -944,19 +945,28 @@ async function submitItem() {
   if (panel === mine) renderDecorPanel();
 }
 
-// Screen sharing: everyone you are talking to sees it, including anyone who
-// walks into earshot afterwards. The call stays up; the screen is added to it.
+// Screen sharing: everyone you are talking to sees it large, including anyone who
+// walks into earshot afterwards. The call stays up; the screen is added on its
+// own video line. Your own preview stays small.
 let screenStream = null;
 async function startShare() {
   if (!navigator.mediaDevices?.getDisplayMedia) return logChat(null, "This browser can't share a screen here (it needs https or localhost).");
-  let stream;
-  try { stream = await navigator.mediaDevices.getDisplayMedia({ video: true }); } catch { return; } // they cancelled the picker
+  let stream = null;
+  let cancelled = false;
+  for (const video of [SCREEN_VIDEO, true]) {
+    if (cancelled) break;
+    try { stream = await navigator.mediaDevices.getDisplayMedia({ video }); break; }
+    catch (err) {
+      if (isShareCancelled(err)) cancelled = true;
+    }
+  }
+  if (!stream) return;
   if (me.meeting) { stream.getTracks().forEach((t) => t.stop()); return; }
   screenStream = stream;
-  const track = stream.getVideoTracks()[0];
-  try { track.contentHint = 'detail'; } catch { /* older browsers */ }
-  track.addEventListener('ended', stopShare); // the browser's own "Stop sharing" bar
+  const track = markScreenTrack(stream.getVideoTracks()[0]);
+  track?.addEventListener('ended', stopShare); // the browser's own "Stop sharing" bar
   rtc.setScreenStream(stream);
+  rtc.setLocalPreview(stream);
   me.screen = stream.id;
   sendState();
   applyMedia();
@@ -966,6 +976,7 @@ function stopShare() {
   screenStream.getTracks().forEach((t) => t.stop());
   screenStream = null;
   rtc.setScreenStream(null);
+  rtc.setLocalPreview(null);
   me.screen = null;
   sendState();
   applyMedia();
