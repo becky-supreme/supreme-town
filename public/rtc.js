@@ -5,15 +5,16 @@
 // rolls back and the smaller id keeps its offer.
 import { zoneOf, isShared, hearRadius } from './world.js';
 import { iceAction } from './media-health.js';
+import { createScreenStage } from './screen-stage.js';
 import {
-  LEAVE_GRACE_MS, STUN_SERVERS, counterStalled, glareAction, linkState, mediaHealAction, nextRecoveryDelay,
+  LEAVE_GRACE_MS, STUN_SERVERS, counterStalled, glareAction, linkState, markScreenTrack, mediaHealAction, nextRecoveryDelay,
   offerGeneration, pickCameraTrack, proximityHold, retryDelayMs, sanitizeIceServers,
   signalCurrent, slotForVideoIndex, strongerRecovery, tuneVoiceSdp, videoEncode, videoHealAction, voiceLevel,
 } from './call-health.js';
 
 const VOICE_BITRATE = 48000;
 
-export function createRTC({ send, container, screens, onStatus, onVideo } = {}) {
+export function createRTC({ send, container, screens, onStatus, onVideo, onStopShare } = {}) {
   const peers = new Map(); // id -> peer
   const inbound = new Map(); // id -> promise chain, so signals cannot pass each other
   const retryAfter = new Map(); // id -> timestamp, so a fresh call waits out its backoff
@@ -91,7 +92,11 @@ export function createRTC({ send, container, screens, onStatus, onVideo } = {}) 
       wake(peer.video);
       wake(peer.screenEl?.querySelector('video'));
     }
+    wake(stage.videoEl());
+    wake(stage.localVideoEl());
   }
+  // Remote shares are drawn here. The stage never touches the voice elements.
+  const stage = createScreenStage(screens, { onStopShare, wake });
 
   function makeTile(id) {
     const tile = document.createElement('div');
@@ -248,7 +253,8 @@ export function createRTC({ send, container, screens, onStatus, onVideo } = {}) 
     peer.audio.remove();
     sleepers.delete(peer.audio);
     peer.tile.remove();
-    peer.screenEl?.remove();
+    stage.remove(id);
+    peer.screenEl = null;
     if (forget) trouble.delete(id);
     refreshHint();
   }
@@ -454,7 +460,10 @@ export function createRTC({ send, container, screens, onStatus, onVideo } = {}) 
   // the tile has nothing to show.
   async function ensureSlot(peer, slot, track, stream) {
     if (track?.kind === 'video') {
-      try { track.contentHint = slot === 'screen' ? 'detail' : 'motion'; } catch { /* older browsers */ }
+      if (slot === 'screen') markScreenTrack(track);
+      else {
+        try { track.contentHint = 'motion'; } catch { /* older browsers */ }
+      }
     }
     const sender = peer.senders[slot];
     if (sender) {
@@ -526,7 +535,7 @@ export function createRTC({ send, container, screens, onStatus, onVideo } = {}) 
       if (!params.encodings?.length) params.encodings = [{}];
       params.encodings[0].maxBitrate = enc.maxBitrate;
       params.encodings[0].scaleResolutionDownBy = enc.scaleResolutionDownBy;
-      if (!screenSlot) params.encodings[0].maxFramerate = 24;
+      params.encodings[0].maxFramerate = enc.maxFramerate;
       params.degradationPreference = enc.degradationPreference;
       await sender.setParameters(params);
       peer.tunedVideo[slot] = key;
@@ -755,23 +764,15 @@ export function createRTC({ send, container, screens, onStatus, onVideo } = {}) 
   }
 
   function showScreen(peer, track) {
+    const id = peer.tile.dataset.id;
     const live = track && track.readyState !== 'ended' ? track : null;
-    if (!live) { peer.screenEl?.remove(); peer.screenEl = null; return; }
-    if (!peer.screenEl) {
-      const el = document.createElement('div');
-      el.className = 'screen';
-      const video = document.createElement('video');
-      video.autoplay = true; video.playsInline = true; video.muted = true;
-      const label = document.createElement('span');
-      label.className = 'nm';
-      el.append(video, label);
-      el.title = 'Click to make bigger or smaller';
-      el.onclick = () => el.classList.toggle('big');
-      screens.append(el);
-      peer.screenEl = el;
+    if (!live) {
+      stage.remove(id);
+      peer.screenEl = null;
+      return;
     }
-    bindVideo(peer.screenEl.querySelector('video'), live);
-    peer.screenEl.querySelector('.nm').textContent = `${peer.remoteName || 'Someone'}'s screen`;
+    stage.upsert(id, { track: live, name: peer.remoteName || 'Someone' });
+    peer.screenEl = stage.root;
   }
 
   function update(me, players) {
@@ -1037,7 +1038,9 @@ export function createRTC({ send, container, screens, onStatus, onVideo } = {}) 
   return {
     update, handleSignal, closeAll, drop: (id) => drop(id, { forget: true }), replaceOutgoingTrack,
     setLocalStream(stream) { local = stream; },
-    setScreenStream, setIceServers, setSelf(id) { selfId = id || ''; }, unlock, noteSocketUp, debug,
+    setScreenStream, setLocalPreview(stream) { stage.setLocal(stream); },
+    setIceServers, setSelf(id) { selfId = id || ''; }, unlock, noteSocketUp, debug,
+    screenStage: stage,
     count: () => peers.size,
     has: (id) => peers.has(id),
     states: () => debug().map((row) => ({ id: row.id, state: row.connection, streams: peers.get(row.id)?.streams.size || 0, screen: !!peers.get(row.id)?.screenEl })),

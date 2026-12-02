@@ -68,6 +68,12 @@ export function isMediaDenied(err) {
   return name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError';
 }
 
+// The screen picker was closed or blocked. A size the browser will not capture
+// (OverconstrainedError) is not a cancel: the town asks again with a plain request.
+export function isShareCancelled(err) {
+  return isMediaDenied(err) || err?.name === 'AbortError';
+}
+
 // A devicechange event often fires twice, and the device list can omit the
 // current microphone for one of those checks. Replacing the mic on the first
 // miss restarts echo cancellation and is a common cause of a robotic voice.

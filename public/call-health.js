@@ -23,7 +23,27 @@ export const CAMERA_VIDEO = {
 };
 
 export const CAMERA_MAX_BITRATE = 450000;
-export const SCREEN_MAX_BITRATE = 1200000;
+// Text on a shared screen needs more bits than a talking-head camera.
+// 2.5 Mbps is about one 1080p picture at 15 frames a second. A crowd still
+// divides this, the same way the camera cap is divided.
+export const SCREEN_MAX_BITRATE = 2500000;
+
+// Up to 1080p at 15fps. ideal asks for that size; max stops a 4K desktop
+// from being sent whole. A browser that refuses the cap is asked again
+// with a plain video: true (see startShare).
+export const SCREEN_VIDEO = {
+  width: { ideal: 1920, max: 1920 },
+  height: { ideal: 1080, max: 1080 },
+  frameRate: { ideal: 15, max: 15 },
+};
+
+// Sharper text, not a moving face. Set before the track is given to a sender.
+export function markScreenTrack(track) {
+  if (track && track.kind === 'video') {
+    try { track.contentHint = 'detail'; } catch { /* older browsers */ }
+  }
+  return track;
+}
 
 // Speech Opus. In-band FEC repairs loss, DTX stays quiet when nobody is talking,
 // and the cap keeps a noisy room from flooding the link. ptime is left alone:
@@ -191,6 +211,7 @@ export function videoEncode({ peers = 1, screen = false } = {}) {
     maxBitrate: Math.round(base / scale),
     scaleResolutionDownBy: scale,
     degradationPreference: screen ? 'maintain-resolution' : 'maintain-framerate',
+    maxFramerate: screen ? 15 : 24,
   };
 }
 

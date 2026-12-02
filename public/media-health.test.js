@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deviceStillPresent, deviceWarning, iceAction, isMediaDenied, lossFromTrack, shouldReplaceDevice } from './media-health.js';
+import { deviceStillPresent, deviceWarning, iceAction, isMediaDenied, isShareCancelled, lossFromTrack, shouldReplaceDevice } from './media-health.js';
 
 test('a dead track is a lost mic or camera, and a mute is not', () => {
   assert.equal(lossFromTrack({ kind: 'audio', readyState: 'ended' }), 'mic');
@@ -43,6 +43,13 @@ test('a refused camera prompt is not the same as a camera that cannot do the siz
   assert.equal(isMediaDenied({ name: 'SecurityError' }), true);
   assert.equal(isMediaDenied({ name: 'OverconstrainedError' }), false);
   assert.equal(isMediaDenied(null), false);
+});
+
+test('closing the screen picker is not a reason to ask again', () => {
+  assert.equal(isShareCancelled({ name: 'NotAllowedError' }), true);
+  assert.equal(isShareCancelled({ name: 'AbortError' }), true);
+  assert.equal(isShareCancelled({ name: 'OverconstrainedError' }), false);
+  assert.equal(isShareCancelled(null), false);
 });
 
 test('a microphone is replaced only after it has been missing twice', () => {

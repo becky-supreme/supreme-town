@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { iceAction } from './media-health.js';
 import {
-  CAMERA_VIDEO, counterStalled, glareAction, linkState, mediaHealAction, nextRecoveryDelay,
+  CAMERA_MAX_BITRATE, CAMERA_VIDEO, SCREEN_MAX_BITRATE, SCREEN_VIDEO, counterStalled, glareAction, linkState, markScreenTrack, mediaHealAction, nextRecoveryDelay,
   offerGeneration, pickCameraTrack, pickFaceStream, proximityHold, retryDelayMs,
   sanitizeIceServers, signalCurrent, slotForVideoIndex, strongerRecovery, tuneVoiceSdp,
   videoEncode, videoHealAction, voiceLevel,
@@ -187,12 +187,41 @@ test('camera capture asks for a modest picture and senders scale it down for a c
   const crowd = videoEncode({ peers: 6 });
   assert.equal(one.scaleResolutionDownBy, 1);
   assert.equal(one.degradationPreference, 'maintain-framerate');
-  assert.ok(one.maxBitrate > 0 && one.maxBitrate <= 450000);
+  assert.equal(one.maxFramerate, 24);
+  assert.equal(CAMERA_MAX_BITRATE, 450000);
+  assert.equal(one.maxBitrate, 450000);
+  assert.equal(videoEncode({ peers: 3 }).scaleResolutionDownBy, 1.5);
+  assert.equal(videoEncode({ peers: 3 }).maxBitrate, 300000);
+  assert.equal(videoEncode({ peers: 3 }).degradationPreference, 'maintain-framerate');
   assert.ok(crowd.scaleResolutionDownBy > one.scaleResolutionDownBy);
   assert.ok(crowd.maxBitrate < one.maxBitrate);
+  assert.equal(crowd.maxFramerate, 24);
   const screen = videoEncode({ peers: 1, screen: true });
   assert.equal(screen.degradationPreference, 'maintain-resolution');
+  assert.equal(SCREEN_MAX_BITRATE, 2500000);
+  assert.equal(screen.maxBitrate, 2500000);
+  assert.equal(screen.maxFramerate, 15);
+  assert.equal(screen.scaleResolutionDownBy, 1);
   assert.ok(screen.maxBitrate > one.maxBitrate);
+  const screenCrowd = videoEncode({ peers: 6, screen: true });
+  assert.equal(screenCrowd.degradationPreference, 'maintain-resolution');
+  assert.equal(screenCrowd.maxFramerate, 15);
+  assert.ok(screenCrowd.maxBitrate < screen.maxBitrate);
+  assert.ok(screenCrowd.maxBitrate > crowd.maxBitrate);
+  assert.equal(SCREEN_VIDEO.width.ideal, 1920);
+  assert.equal(SCREEN_VIDEO.width.max, 1920);
+  assert.equal(SCREEN_VIDEO.height.ideal, 1080);
+  assert.equal(SCREEN_VIDEO.height.max, 1080);
+  assert.equal(SCREEN_VIDEO.frameRate.ideal, 15);
+  assert.equal(SCREEN_VIDEO.frameRate.max, 15);
+  assert.equal(SCREEN_VIDEO.width.exact, undefined);
+  const detail = { kind: 'video', contentHint: '' };
+  markScreenTrack(detail);
+  assert.equal(detail.contentHint, 'detail');
+  const older = { kind: 'video' };
+  Object.defineProperty(older, 'contentHint', { set() { throw new Error('unsupported'); } });
+  assert.equal(markScreenTrack(older), older);
+  assert.equal(markScreenTrack({ kind: 'audio' }).contentHint, undefined);
 });
 
 test('call signals are still relayed a step past where the call itself hangs up', () => {
