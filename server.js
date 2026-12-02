@@ -9,7 +9,7 @@ import { WebSocketServer } from 'ws';
 import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
-import { DESKS, SPAWNS, W, H, ITEMS, RIDES, staticObjects, spatiallyNear, DECOR_AREAS, decorAreaAt, CHAIRS } from './public/world.js';
+import { DESKS, SPAWNS, W, H, ITEMS, RIDES, staticObjects, spatiallyNear, SIGNAL_SLACK, DECOR_AREAS, decorAreaAt, CHAIRS } from './public/world.js';
 import { musicConflict } from './public/music-rules.js';
 import { confettiBroadcast } from './public/confetti.js';
 import { PRESETS, BANK, presetFromPrompt, sanitiseDesign } from './public/presets.js';
@@ -386,7 +386,10 @@ function moveAllowed(p, x, y) {
 }
 function canHear(a, b) {
   if (a.status !== 'available' || b.status !== 'available') return false;
-  return spatiallyNear(a, b);
+  // Wider than the distance at which the browser hangs up. A camera or screen
+  // added while someone is walking used to be dropped here, and the microphone
+  // they already had just kept going.
+  return spatiallyNear(a, b, SIGNAL_SLACK);
 }
 const iceProvider = createIceProvider();
 
@@ -403,7 +406,7 @@ function leaveCabinets(id) {
     tellCabinet(cab);
   }
 }
-const pub = (p) => ({ id: p.id, name: p.name, look: p.look, x: p.x, y: p.y, f: p.f, status: p.status, muted: p.muted, camOff: p.camOff, micDown: !!p.micDown, item: p.item, ride: p.ride, screen: p.screen, dance: p.dance, rec: !!p.rec, music: p.music || null, musicLabel: p.musicLabel || null });
+const pub = (p) => ({ id: p.id, name: p.name, look: p.look, x: p.x, y: p.y, f: p.f, status: p.status, muted: p.muted, camOff: p.camOff, micDown: !!p.micDown, hasCam: !!p.hasCam, item: p.item, ride: p.ride, screen: p.screen, dance: p.dance, rec: !!p.rec, music: p.music || null, musicLabel: p.musicLabel || null });
 // One person plays music in a shared room, or within earshot out in the open.
 // The stream id is the browser's own id (letters, numbers, dots and dashes).
 function musicStreamId(s) {
@@ -756,7 +759,7 @@ wss.on('connection', (ws, req) => {
             name,
             look: (email && users.get(email)?.look) || cleanLook(m.look),
             x: sx + 0.5, y: sy + 0.5, f: 'y+', email,
-            status: ['available', 'meeting', 'busy'].includes(m.status) ? m.status : 'available', muted: !!m.muted, camOff: !!m.camOff, micDown: !!m.micDown, item: ITEMS.includes(m.item) ? m.item : null, ride: Object.hasOwn(RIDES, m.ride) ? m.ride : null, screen: null, dance: false, rec: false, music: null, musicLabel: null, ws,
+            status: ['available', 'meeting', 'busy'].includes(m.status) ? m.status : 'available', muted: !!m.muted, camOff: !!m.camOff, micDown: !!m.micDown, hasCam: !!m.hasCam, item: ITEMS.includes(m.item) ? m.item : null, ride: Object.hasOwn(RIDES, m.ride) ? m.ride : null, screen: null, dance: false, rec: false, music: null, musicLabel: null, ws,
             slackIdentity: presenceKey(who, name),
           };
           if (!alive || ws.readyState !== 1) { me = null; return; }
@@ -792,13 +795,13 @@ wss.on('connection', (ws, req) => {
       broadcast({ t: 'look', id: me.id, name: me.name, look: me.look }, me.id);
     } else if (m.t === 'state') {
       me.status = STATUSES.includes(m.status) ? m.status : 'available';
-      me.muted = !!m.muted; me.camOff = !!m.camOff; me.micDown = !!m.micDown;
+      me.muted = !!m.muted; me.camOff = !!m.camOff; me.micDown = !!m.micDown; me.hasCam = !!m.hasCam;
       me.item = ITEMS.includes(m.item) ? m.item : null;
       me.ride = Object.hasOwn(RIDES, m.ride) ? m.ride : null;
       me.screen = typeof m.screen === 'string' && m.screen ? m.screen.slice(0, 80) : null;
       me.dance = !!m.dance;
       me.rec = !!m.rec && me.status === 'available'; // recording a call (saved on their own computer)
-      broadcast({ t: 'state', id: me.id, status: me.status, muted: me.muted, camOff: me.camOff, micDown: me.micDown, item: me.item, ride: me.ride, screen: me.screen, dance: me.dance, rec: me.rec }, me.id);
+      broadcast({ t: 'state', id: me.id, status: me.status, muted: me.muted, camOff: me.camOff, micDown: me.micDown, hasCam: me.hasCam, item: me.item, ride: me.ride, screen: me.screen, dance: me.dance, rec: me.rec }, me.id);
       if (me.status !== 'available') clearMusic(me, 'status');
     } else if (m.t === 'poke') {
       // Waving at someone, or inviting them over. Everyone sees a wave; only the

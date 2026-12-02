@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deviceStillPresent, deviceWarning, iceAction, lossFromTrack, shouldReplaceDevice } from './media-health.js';
+import { deviceStillPresent, deviceWarning, iceAction, isMediaDenied, lossFromTrack, shouldReplaceDevice } from './media-health.js';
 
 test('a dead track is a lost mic or camera, and a mute is not', () => {
   assert.equal(lossFromTrack({ kind: 'audio', readyState: 'ended' }), 'mic');
@@ -36,6 +36,13 @@ test('a failed call restarts, then rebuilds itself instead of staying down', () 
   assert.equal(iceAction('checking', 12000, 1), 'restart');
   assert.equal(iceAction('closed', 0, 0), 'recreate');
   assert.equal(iceAction('connected', 0, 3), 'none');
+});
+
+test('a refused camera prompt is not the same as a camera that cannot do the size we asked', () => {
+  assert.equal(isMediaDenied({ name: 'NotAllowedError' }), true);
+  assert.equal(isMediaDenied({ name: 'SecurityError' }), true);
+  assert.equal(isMediaDenied({ name: 'OverconstrainedError' }), false);
+  assert.equal(isMediaDenied(null), false);
 });
 
 test('a microphone is replaced only after it has been missing twice', () => {
