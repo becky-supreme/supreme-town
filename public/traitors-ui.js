@@ -36,10 +36,19 @@ export function createPartyUI({ send, getMe, getPlayers, atTable }) {
     #partyBody .row { display: flex; gap: 6px; align-items: center; }
     #partyBody button, #partyBody select { border: 1px solid #4a3040; background: #2a2030; color: inherit; border-radius: 8px; padding: 6px 8px; }
     #partyBody button.primary { background: #6e1020; border-color: #6e1020; color: #f3e2a4; font-weight: 700; }
+    #partyBody button.summon { width: 100%; background: #c9a227; border-color: #e7c56a; color: #1a1008; font-weight: 800; font-size: 15px; padding: 12px 10px; }
+    #partyBody input.minutes { width: 4.5em; }
     #partyBody button.good { background: #1f6b45; border-color: #1f6b45; }
     #partyBody textarea, #partyBody input { width: 100%; box-sizing: border-box; background: #1a1218; border: 1px solid #4a3040; border-radius: 8px; color: inherit; padding: 7px 8px; }
     #partyBody .person { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding: 4px 0; border-bottom: 1px solid rgba(255,255,255,.06); }
     #partyTally { position: fixed; top: 48px; left: 14px; z-index: 8; background: rgba(15,12,30,.8); border: 1px solid #3a3363; border-radius: 999px; padding: 4px 10px; font-weight: 700; }
+    #voteBar { position: fixed; left: 50%; top: 168px; transform: translateX(-50%); z-index: 15; width: min(560px, calc(100vw - 24px)); background: rgba(22,10,14,.96); border: 1px solid #c9a227; border-radius: 16px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; color: #f6efe2; box-shadow: 0 12px 32px rgba(0,0,0,.45); }
+    #voteBar[hidden] { display: none !important; }
+    #voteBar b { font-size: 16px; }
+    #voteBar p { margin: 0; color: #e6d7c4; }
+    #voteBar .names { display: flex; flex-wrap: wrap; gap: 6px; }
+    #voteBar button { border: 1px solid #4a3040; background: #2a2030; color: #f6efe2; border-radius: 999px; padding: 8px 12px; font-weight: 700; }
+    #voteBar button.primary { background: #6e1020; border-color: #c9a227; }
   `;
   document.head.append(style);
 
@@ -62,10 +71,13 @@ export function createPartyUI({ send, getMe, getPlayers, atTable }) {
   const tally = document.createElement('div');
   tally.id = 'partyTally';
   tally.hidden = true;
+  const voteBar = document.createElement('div');
+  voteBar.id = 'voteBar';
+  voteBar.hidden = true;
   const panel = document.createElement('aside');
   panel.id = 'partyPanel';
   panel.innerHTML = '<header><h2>Christmas party</h2><button type="button" id="partyClose" aria-label="Close">×</button></header><div id="partyBody"></div>';
-  document.body.append(role, clock, banner, tally, panel);
+  document.body.append(role, clock, banner, tally, voteBar, panel);
   panel.querySelector('#partyClose').onclick = () => panel.classList.remove('open');
   btn.onclick = () => panel.classList.toggle('open');
 
@@ -99,7 +111,6 @@ export function createPartyUI({ send, getMe, getPlayers, atTable }) {
     const lines = [];
     if (view.parcel?.running) lines.push(`Parcel: ${nameOf(view.parcel.holderId)}`);
     else if (view.doubleId) lines.push(`${view.doubleId === mine.id ? 'You have' : `${nameOf(view.doubleId)} has`} a double vote`);
-    if (view.vote?.open) lines.push('Banishment vote is open');
     if (view.banished) {
       const who = view.banished.name;
       lines.push(view.banished.shown
@@ -108,13 +119,36 @@ export function createPartyUI({ send, getMe, getPlayers, atTable }) {
     }
     banner.hidden = !lines.length;
     banner.textContent = lines.join(' · ');
+    renderVoteBar(mine);
+  }
+
+  function renderVoteBar(mine) {
+    const vote = view?.vote;
+    if (!vote?.open) { voteBar.hidden = true; voteBar.innerHTML = ''; return; }
+    const table = vote.table || [];
+    const inside = table.some((p) => p.id === mine.id);
+    const voted = table.filter((p) => p.voted);
+    const waiting = table.filter((p) => !p.voted);
+    const bits = ['<b>Vote to banish someone</b>'];
+    if (view.doubleId === mine.id) bits.push('<p>Your vote counts as 2.</p>');
+    if (!inside) bits.push('<p>Step inside the gold circle at the Round Table. The names here are everyone in that circle.</p>');
+    else bits.push('<p>Click a name. You can change it until the host reveals the vote.</p>');
+    bits.push(`<div class="names">${table.map((p) => {
+      const sel = vote.yourVote === p.id;
+      return `<button type="button" data-vote="${esc(p.id)}" class="${sel ? 'primary' : ''}" ${inside ? '' : 'disabled'}>${esc(p.name)}${p.id === mine.id ? ' (you)' : ''}${sel ? ' · your vote' : ''}</button>`;
+    }).join('')}</div>`);
+    if (view.host) {
+      bits.push(`<p>Voted: ${voted.length ? esc(voted.map((p) => p.name).join(', ')) : 'nobody yet'}. Still to vote: ${waiting.length ? esc(waiting.map((p) => p.name).join(', ')) : 'everyone has voted'} (${waiting.length} left).</p>`);
+    }
+    voteBar.hidden = false;
+    voteBar.innerHTML = bits.join('');
+    voteBar.querySelectorAll('[data-vote]').forEach((b) => { b.onclick = () => send({ t: 'traitors', op: 'vote', target: b.dataset.vote }); });
   }
 
   function renderPanel() {
     const body = panel.querySelector('#partyBody');
     const mine = me();
     if (!view || !mine) { body.innerHTML = ''; return; }
-    const at = players().filter((p) => atTable(p.x, p.y));
     const bits = [];
     bits.push(`<p>Presents found: ${view.presents.found.length} of ${view.presents.total}.</p>`);
     if (view.presents.found.length) {
@@ -128,26 +162,20 @@ export function createPartyUI({ send, getMe, getPlayers, atTable }) {
     } else if (view.awards?.length) {
       bits.push(`<p>${view.cluesFound} of ${view.clueLimit} clues have been given out.</p>`);
     }
-    if (view.vote?.open) {
-      bits.push('<h3>Banishment vote</h3>');
-      if (view.doubleId === mine.id) bits.push('<p><b>Your vote counts as 2.</b></p>');
-      if (!at.some((p) => p.id === mine.id)) bits.push('<p>Sit in a chair at the Round Table to vote.</p>');
-      else {
-        for (const p of at) {
-          const sel = view.vote.yourVote === p.id;
-          bits.push(`<div class="row"><button type="button" data-vote="${esc(p.id)}" class="${sel ? 'primary' : ''}">${esc(p.name)}${p.id === mine.id ? ' (you)' : ''}${sel ? ' · your vote' : ''}</button></div>`);
-        }
-      }
-    } else if (view.vote?.tally?.length) {
+    if (view.guess?.youAreGuesser) bits.push(`<p>You are the guesser for group ${view.guess.youAreGuesser}. Your pillar will not show you the name.</p>`);
+    else if (view.guess) bits.push('<p>To be the guesser, walk up to your room\'s pillar and press E. Everyone else who stands there can read the name.</p>');
+    if (view.vote?.open) bits.push('<p>The vote is on the gold circle. Use the names in the middle of the screen.</p>');
+    else if (view.vote?.tally?.length) {
       bits.push('<h3>Last vote</h3>');
       for (const row of view.vote.tally) bits.push(`<p>${esc(row.name)}: ${row.votes}</p>`);
       if (view.vote.doubleId) bits.push(`<p>${esc(nameOf(view.vote.doubleId))}'s vote counted as 2.</p>`);
     }
     if (!view.host) {
-      bits.push('<h3>Host</h3><p>The host opens votes, starts the parcel and Guess Who, and hides the presents again.</p>');
-      bits.push('<input id="partyCode" type="password" maxlength="80" placeholder="Host code" autocomplete="off"><button type="button" class="primary" id="partyHost">I\'m the host</button>');
+      if (view.codeEnabled) bits.push('<p><button type="button" id="partyCodeShow">I have the host code</button></p><div id="partyCodeBox" hidden><input id="partyCode" type="password" maxlength="80" placeholder="Host code" autocomplete="off"><button type="button" class="primary" id="partyHost">Become the host</button></div>');
     } else {
       bits.push('<h3>You are the host</h3>');
+      bits.push('<button type="button" class="summon" id="partySummon">Summon to the Round Table</button>');
+      bits.push('<p>Brings everyone with a role downstairs and seats them. Someone who has been banished stands beside the table.</p>');
       bits.push('<h3>Roles</h3><p>Each person only sees their own. Traitors see each other.</p>');
       for (const p of players()) {
         const cur = view.roles?.[p.id] || '';
@@ -162,24 +190,33 @@ export function createPartyUI({ send, getMe, getPlayers, atTable }) {
       }
       bits.push('<button type="button" id="partyRoleReveal">Reveal Faithful or Traitor</button>');
       bits.push('<h3>Pass the parcel</h3><p>Whoever is holding it when it stops gets a double vote in the next banishment.</p><button type="button" class="primary" id="partyParcel">Start pass the parcel</button>');
-      bits.push('<h3>Guess Who</h3><p>Three rooms. Press E or X at the lectern, or the button below. Each correct group earns the next clue, up to 3.</p>');
+      bits.push('<h3>Who Am I</h3><p>Seven rooms. The clock starts at the length below (5 minutes unless you change it). Each room picks a guesser at its pillar. The name is on the pillar for everyone except that guesser. Each correct room earns the next clue, up to 7.</p>');
+      bits.push(`<div class="row"><label for="partyMinutes">Minutes</label><input id="partyMinutes" class="minutes" type="number" min="1" max="30" value="${view.guessMinutes || 5}"><button type="button" id="partyGuessTime">Set time</button></div>`);
       if (view.foreheadNames) {
-        view.foreheadNames.forEach((name, i) => bits.push(`<p>Group ${i + 1}: ${name ? esc(name) : '(hidden — it is on you)'}</p>`));
+        bits.push('<p>Edit the seven names, or reshuffle them. A blank box goes back to the default. If you are the guesser, your own room stays hidden and is left as it is.</p>');
+        view.foreheadNames.forEach((name, i) => {
+          if (!name) bits.push(`<input data-name="${i}" maxlength="48" value="" placeholder="Room ${i + 1} hidden while you are the guesser" disabled>`);
+          else bits.push(`<input data-name="${i}" maxlength="48" value="${esc(name)}" placeholder="Room ${i + 1}">`);
+        });
+        bits.push('<div class="row"><button type="button" id="partyNames">Save names</button><button type="button" id="partyShuffle">Reshuffle names</button></div>');
       }
-      (view.clueDrafts || ['', '', '']).forEach((text, i) => {
+      const clueCount = view.clueDrafts?.length || view.clueLimit || 7;
+      for (let i = 0; i < clueCount; i++) {
+        const text = view.clueDrafts?.[i] || '';
         bits.push(`<textarea data-clue="${i}" maxlength="240" placeholder="Clue ${i + 1}">${esc(text)}</textarea>`);
-      });
-      bits.push('<div class="row"><button type="button" id="partyClues">Save clues</button><button type="button" class="primary" id="partyGuess">Start Guess Who</button></div>');
-      for (const g of [1, 2, 3]) {
-        const done = view.awards?.some((a) => a.group === g);
-        bits.push(`<button type="button" data-mark="${g}" ${done ? 'disabled' : ''}>${done ? `Group ${g} has a clue` : `Group ${g} guessed right`}</button>`);
       }
-      bits.push('<button type="button" id="partyGuessClear">Clear the names</button>');
+      bits.push('<div class="row"><button type="button" id="partyClues">Save clues</button><button type="button" class="primary" id="partyGuess">Start Who Am I</button></div>');
+      for (let g = 1; g <= (view.clueLimit || 7); g++) {
+        const done = view.awards?.some((a) => a.group === g);
+        bits.push(`<button type="button" data-mark="${g}" ${done ? 'disabled' : ''}>${done ? `Room ${g} has a clue` : `Room ${g} guessed right`}</button>`);
+      }
+      bits.push('<button type="button" id="partyGuessClear">End the round</button>');
       bits.push('<h3>Presents</h3><button type="button" id="partyPresents">Hide the presents again</button>');
       bits.push('<button type="button" id="partyClueReset">Reset clues</button>');
     }
     body.innerHTML = bits.join('');
-    body.querySelectorAll('[data-vote]').forEach((b) => { b.onclick = () => send({ t: 'traitors', op: 'vote', target: b.dataset.vote }); });
+    const showCode = body.querySelector('#partyCodeShow');
+    if (showCode) showCode.onclick = () => { body.querySelector('#partyCodeBox').hidden = false; showCode.hidden = true; };
     const hostBtn = body.querySelector('#partyHost');
     if (hostBtn) hostBtn.onclick = () => send({ t: 'traitors', op: 'host', code: body.querySelector('#partyCode')?.value || '' });
     const saveRoles = body.querySelector('#partyRoles');
@@ -193,11 +230,22 @@ export function createPartyUI({ send, getMe, getPlayers, atTable }) {
     body.querySelectorAll('[data-pick]').forEach((b) => { b.onclick = () => send({ t: 'traitors', op: 'vote-reveal', pick: b.dataset.pick }); });
     body.querySelector('#partyRoleReveal')?.addEventListener('click', () => send({ t: 'traitors', op: 'role-reveal' }));
     body.querySelector('#partyParcel')?.addEventListener('click', () => send({ t: 'traitors', op: 'parcel' }));
+    body.querySelector('#partyNames')?.addEventListener('click', () => {
+      const names = [...body.querySelectorAll('[data-name]')].map((el) => el.value);
+      send({ t: 'traitors', op: 'names', names });
+    });
+    body.querySelector('#partyShuffle')?.addEventListener('click', () => send({ t: 'traitors', op: 'reshuffle' }));
     body.querySelector('#partyClues')?.addEventListener('click', () => {
-      const clues = [0, 1, 2].map((i) => body.querySelector(`[data-clue="${i}"]`)?.value || '');
+      const clues = [...body.querySelectorAll('[data-clue]')].map((el) => el.value);
       send({ t: 'traitors', op: 'clues', clues });
     });
-    body.querySelector('#partyGuess')?.addEventListener('click', () => send({ t: 'traitors', op: 'guess-start' }));
+    body.querySelector('#partySummon')?.addEventListener('click', () => send({ t: 'traitors', op: 'summon' }));
+    body.querySelector('#partyGuessTime')?.addEventListener('click', () => {
+      send({ t: 'traitors', op: 'guess-time', minutes: Number(body.querySelector('#partyMinutes')?.value) });
+    });
+    body.querySelector('#partyGuess')?.addEventListener('click', () => {
+      send({ t: 'traitors', op: 'guess-start', minutes: Number(body.querySelector('#partyMinutes')?.value) });
+    });
     body.querySelectorAll('[data-mark]').forEach((b) => { b.onclick = () => send({ t: 'traitors', op: 'guess-mark', group: Number(b.dataset.mark) }); });
     body.querySelector('#partyGuessClear')?.addEventListener('click', () => send({ t: 'traitors', op: 'guess-clear' }));
     body.querySelector('#partyPresents')?.addEventListener('click', () => send({ t: 'traitors', op: 'presents-reset' }));

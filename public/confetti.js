@@ -5,6 +5,8 @@ export const CONFETTI_COOLDOWN_MS = 2000;
 
 const FACING = { 'x+': [1, 0], 'x-': [-1, 0], 'y+': [0, 1], 'y-': [0, -1] };
 const COLORS = ['#ff4d6d', '#ffd166', '#06d6a0', '#4cc9f0', '#f72585', '#ffe66d', '#c77dff', '#ffffff', '#ff9f1c'];
+const TREE_COLORS = ['#1d6b3a', '#14532d', '#227a42', '#0f3d24'];
+const BAUBLE_COLORS = ['#c9a227', '#6e1020', '#f2e6c0', '#8d1d2c'];
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -65,17 +67,26 @@ export function confettiBroadcast({ from, toId, people, isNear, now, lastAt }) {
   };
 }
 
-export function confettiCaption(fromName, toName) {
+export function confettiCaption(fromName, toName, festive = false) {
   const from = fromName || 'Someone';
-  return toName ? `${from} threw confetti at ${toName}` : `${from} threw confetti`;
+  const what = festive ? 'Christmas trees' : 'confetti';
+  return toName ? `${from} threw ${what} at ${toName}` : `${from} threw ${what}`;
 }
 
 // Pieces of confetti. `aimed` flies toward someone; otherwise they pop around
 // the thrower. `seed` keeps a test (and a replay) repeatable.
-export function createBurst({ seed = 1, aimed = false, count = 40 } = {}) {
+function festiveShape(rand) {
+  const n = rand();
+  if (n < 0.62) return { shape: 'tree', color: TREE_COLORS[Math.floor(rand() * TREE_COLORS.length)] };
+  if (n < 0.82) return { shape: 'flake', color: '#f7fbff' };
+  return { shape: 'bauble', color: BAUBLE_COLORS[Math.floor(rand() * BAUBLE_COLORS.length)] };
+}
+
+export function createBurst({ seed = 1, aimed = false, count = 40, festive = false } = {}) {
   const rand = mulberry32(seed);
   const bits = [];
   for (let i = 0; i < count; i++) {
+    const look = festive ? festiveShape(rand) : { shape: 'rect', color: COLORS[Math.floor(rand() * COLORS.length)] };
     bits.push({
       along0: rand() * 0.18,
       side0: (rand() - 0.5) * (aimed ? 18 : 10),
@@ -86,11 +97,12 @@ export function createBurst({ seed = 1, aimed = false, count = 40 } = {}) {
       pop: (aimed ? 28 : 70) + rand() * 100,
       w: 4 + Math.floor(rand() * 5),
       h: 3 + Math.floor(rand() * 3),
-      color: COLORS[Math.floor(rand() * COLORS.length)],
+      color: look.color,
+      shape: look.shape,
       life: 1.15 + rand() * 0.6,
     });
   }
-  return { aimed: !!aimed, bits };
+  return { aimed: !!aimed, festive: !!festive, bits };
 }
 
 // Where each piece is, `elapsedSec` after the throw. `along` is 0 at the
@@ -108,6 +120,7 @@ export function placeBurst(burst, elapsedSec) {
       w: b.w,
       h: b.h,
       color: b.color,
+      shape: b.shape || 'rect',
       alpha: Math.max(0, 1 - t / b.life),
     });
   }

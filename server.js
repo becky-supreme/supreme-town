@@ -10,6 +10,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { DESKS, SPAWNS, W, H, ITEMS, RIDES, staticObjects, spatiallyNear, SIGNAL_SLACK, DECOR_AREAS, decorAreaAt, CHAIRS } from './public/world.js';
+import { guessGroup, inTableCircle, nearPillar, traitorsZone, SPECTATOR_SPOTS } from './public/traitors-map.js';
 import { musicConflict } from './public/music-rules.js';
 import { confettiBroadcast } from './public/confetti.js';
 import { PRESETS, BANK, presetFromPrompt, sanitiseDesign } from './public/presets.js';
@@ -443,9 +444,9 @@ const HOST_CODE = process.env.TRAITORS_HOST_CODE || '';
 const HOST_EMAILS = (process.env.TRAITORS_HOSTS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 function foreheadNames() {
   const raw = process.env.TRAITORS_FOREHEADS;
-  if (!raw) return DEFAULT_FOREHEADS;
+  if (!raw) return DEFAULT_FOREHEADS.slice();
   const parts = raw.split('|').map((s) => s.trim()).filter(Boolean);
-  return [0, 1, 2].map((i) => parts[i] || DEFAULT_FOREHEADS[i]);
+  return DEFAULT_FOREHEADS.map((fallback, i) => parts[i] || fallback);
 }
 const partyKey = (p) => (p.email ? `e:${String(p.email).toLowerCase()}` : `i:${p.id}`);
 let pushParty = () => {};
@@ -457,9 +458,21 @@ function sendParty(p, people = partyPeople()) {
   if (p.ws.readyState !== 1) return;
   const self = people.find((q) => q.id === p.id);
   if (!self) return;
-  p.ws.send(JSON.stringify({ t: 'traitors', view: party.view({ ...self, host: !!p.partyHost }, people) }));
+  const view = party.view({ ...self, host: !!p.partyHost }, people);
+  view.codeEnabled = !!HOST_CODE;
+  p.ws.send(JSON.stringify({ t: 'traitors', view }));
 }
 pushParty = () => { const people = partyPeople(); for (const p of players.values()) sendParty(p, people); };
+// Walking into the gold circle, a hangout, or up to a Who Am I pillar changes
+// what that person should see. A step that stays in the same place does not.
+function partyPlace(p) {
+  const pillar = nearPillar(p.x, p.y);
+  if (pillar) return `pillar:${pillar}`;
+  if (inTableCircle(p.x, p.y)) return 'table';
+  const room = guessGroup(p.x, p.y);
+  if (room) return `room:${room}`;
+  return traitorsZone(p.x, p.y) || 'out';
+}
 const clean = (s, n) => String(s ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
 const hex = (s, fallback) => (/^#[0-9a-fA-F]{6}$/.test(s) ? s : fallback);
 const users = createUserStore(DATA);
@@ -798,7 +811,9 @@ wss.on('connection', (ws, req) => {
           players.set(me.id, me);
           const people = partyPeople();
           const self = people.find((q) => q.id === me.id);
-          ws.send(JSON.stringify({ t: 'init', id: me.id, you: pub(me), players: [...players.values()].map(pub), desks, items: publicItems(), traitors: party.view({ ...self, host: !!me.partyHost }, people) }));
+          const arrived = party.view({ ...self, host: !!me.partyHost }, people);
+          arrived.codeEnabled = !!HOST_CODE;
+          ws.send(JSON.stringify({ t: 'init', id: me.id, you: pub(me), players: [...players.values()].map(pub), desks, items: publicItems(), traitors: arrived }));
           broadcast({ t: 'join', player: pub(me) }, me.id);
           pushParty();
           trackSlackSocket(me.slackIdentity, ws);
@@ -816,7 +831,9 @@ wss.on('connection', (ws, req) => {
     if (m.t === 'move') {
       const x = +m.x, y = +m.y;
       if (!moveAllowed(me, x, y)) return ws.send(JSON.stringify({ t: 'pos', x: me.x, y: me.y })); // put them back where we have them
+      const placeBefore = partyPlace(me);
       me.x = x; me.y = y; me.f = ['x+', 'x-', 'y+', 'y-'].includes(m.f) ? m.f : me.f;
+      if (partyPlace(me) !== placeBefore) pushParty();
       broadcast({ t: 'move', id: me.id, x, y, f: me.f }, me.id);
       if (me.music) {
         const other = musicConflict(me, players.values());
@@ -945,7 +962,29 @@ wss.on('connection', (ws, req) => {
       else if (m.op === 'vote-reveal') reply(party.revealVote(!!me.partyHost, m.pick, people));
       else if (m.op === 'role-reveal') reply(party.revealRole(!!me.partyHost));
       else if (m.op === 'parcel') reply(party.startParcel(!!me.partyHost, people));
-      else if (m.op === 'guess-start') reply(party.startGuess(!!me.partyHost, people));
+      else if (m.op === 'guess-start') reply(party.startGuess(!!me.partyHost, m.minutes));
+      else if (m.op === 'guess-time') reply(party.setRoundMinutes(!!me.partyHost, m.minutes));
+      else if (m.op === 'summon') {
+        const seats = CHAIRS.filter((c) => inTableCircle(c.x + 0.5, c.y + 0.5));
+        const result = party.summon(!!me.partyHost, people, seats, SPECTATOR_SPOTS);
+        if (result?.ok) {
+          for (const move of result.moves) {
+            const p = players.get(move.id);
+            if (!p) continue;
+            const i = Math.floor(move.x), j = Math.floor(move.y);
+            if (!insideMap(i, j) || solidTiles.has(`${i},${j}`)) continue;
+            p.x = move.x; p.y = move.y; p.f = move.f || p.f; p.ride = null; p.moveBudget = 4;
+            if (p.ws.readyState === 1) p.ws.send(JSON.stringify({ t: 'pos', x: p.x, y: p.y, f: p.f, summon: true }));
+            broadcast({ t: 'move', id: p.id, x: p.x, y: p.y, f: p.f, jump: true }, p.id);
+            publishState(p, p.id);
+          }
+        }
+        reply(result);
+      }
+      else if (m.op === 'guess-me') reply(party.claimGuesser(self));
+      else if (m.op === 'guess-set') reply(party.setGuesser(!!me.partyHost, m.id, people));
+      else if (m.op === 'names') reply(party.setNames(!!me.partyHost, m.names, self));
+      else if (m.op === 'reshuffle') reply(party.reshuffleNames(!!me.partyHost));
       else if (m.op === 'guess-mark') reply(party.markGuess(!!me.partyHost, m.group, people));
       else if (m.op === 'guess-clear') reply(party.clearGuess(!!me.partyHost));
       else if (m.op === 'clues-reset') reply(party.resetClues(!!me.partyHost));

@@ -13,7 +13,8 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { W, H, floorColor, FLOOR_LABELS, WALL_SIGNS, TEAMS, CHAIRS, chairBoxes, vehicleBoxes, RIDES, SIT, HEAR_RADIUS } from './world.js';
 import { avatarBoxes, cloakBoxes, parcelBoxes } from './avatar.js';
-import { inDungeon, PLAQUES, DUNGEON_FLOOR, MAZE_FLOOR, CORRIDOR_FLOOR, DECOY } from './traitors-map.js';
+import { inDungeon, PLAQUES, DUNGEON_FLOOR, MAZE_FLOOR, CORRIDOR_FLOOR, DECOY, TABLE_RADIUS } from './traitors-map.js';
+import { viewFog } from './view-fog.js';
 import { drawPoster, POSTERS } from './decor.js';
 
 const WALL_H = 4.4;
@@ -178,9 +179,10 @@ export function createScene(glCanvas) {
     patch(DUNGEON_FLOOR, (g, rect, px) => {
       for (let i = 0; i < rect.w; i++) for (let j = 0; j < rect.h; j++) {
         const n = (i * 17 + j * 13) % 5;
-        g.fillStyle = ['#4a4448', '#433c40', '#524a46', '#3e3638', '#474044'][n];
+        const ring = Math.hypot((i + 0.5) - 20.5, (j + 0.5) - 22.5);
+        g.fillStyle = ring <= TABLE_RADIUS && ring >= TABLE_RADIUS - 0.7 ? '#c9a227' : ['#5a534e', '#524c48', '#635c54', '#4e4844', '#574f4c'][n];
         g.fillRect(i * px, j * px, px, px);
-        g.fillStyle = 'rgba(0,0,0,0.28)';
+        g.fillStyle = 'rgba(0,0,0,0.18)';
         g.fillRect(i * px, j * px + px - 1, px, 1);
       }
       g.font = '800 28px system-ui, sans-serif';
@@ -370,6 +372,13 @@ export function createScene(glCanvas) {
       g.traverse((o) => { if (o.isMesh) { o.castShadow = !o.material.isMeshBasicMaterial; o.receiveShadow = true; } });
       g.position.set(cx, 0, cy);
       scene.add(g);
+      const floorRing = new THREE.Mesh(
+        new THREE.RingGeometry(TABLE_RADIUS - 0.22, TABLE_RADIUS, 72),
+        new THREE.MeshBasicMaterial({ color: new THREE.Color('#c9a227').multiplyScalar(1.3), side: THREE.DoubleSide, transparent: true, opacity: 0.95, toneMapped: false }),
+      );
+      floorRing.rotation.x = -Math.PI / 2;
+      floorRing.position.set(cx, 0.045, cy);
+      scene.add(floorRing);
       neon('ROUND TABLE', '#e7c56a', 'free', cx, 2.45, 0.32, cy);
     } else if (d.decor === 'traitors-hatch') {
       neon('THE TRAITORS', '#f2d48a', 'free', cx, 2.35, 0.36, cy);
@@ -537,14 +546,14 @@ export function createScene(glCanvas) {
     // own lights come back as soon as the camera is upstairs again.
     if (underground) {
       // Dim and warm, but still light enough to see stone, cloaks and the table.
-      scene.background.set('#161018');
-      scene.fog.color.set('#161018');
-      scene.fog.near = 24; scene.fog.far = r ? 110 : 78;
-      hemi.intensity = 0.85;
-      hemi.color.set('#e6c8a4'); hemi.groundColor.set('#3a2824');
-      sun.intensity = 0.85; sun.color.set('#ffd0a0');
+      scene.background.set('#3a322c');
+      scene.fog.color.set('#3a322c');
+      scene.fog.near = 40; scene.fog.far = r ? 140 : 120;
+      hemi.intensity = 1.25;
+      hemi.color.set('#ffe0c0'); hemi.groundColor.set('#5a4034');
+      sun.intensity = 1.35; sun.color.set('#ffe2c4');
       sun.castShadow = !r;
-      renderer.toneMappingExposure = 1.05;
+      renderer.toneMappingExposure = 1.15;
       glCanvas.style.imageRendering = r ? 'pixelated' : 'auto';
       return;
     }
@@ -566,6 +575,9 @@ export function createScene(glCanvas) {
   let cw = 1, ch = 1;
   function resize() {
     cw = innerWidth; ch = innerHeight;
+    // Browser zoom changes the pixel ratio. A stale ratio leaves the picture
+    // the wrong size; updating it here keeps the town on screen.
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.25));
     renderer.setSize(cw, ch, false);
     retro?.setSize(cw, ch);
     camera.aspect = cw / ch;
@@ -593,6 +605,10 @@ export function createScene(glCanvas) {
       camera.position.copy(look).addScaledVector(CAM_DIR, distance);
       camera.lookAt(look);
     }
+    const fog = viewFog({ distance, underground, retro: lookName === '8bit' });
+    scene.fog.near = fog.near;
+    scene.fog.far = fog.far;
+    if (camera.far < fog.far + 40) { camera.far = fog.far + 80; camera.updateProjectionMatrix(); }
     sun.target.position.copy(look);
     sun.position.set(look.x - 16, 34, look.z + 9);
     for (const s of spinners) {

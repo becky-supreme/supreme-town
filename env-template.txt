@@ -74,5 +74,5 @@ SLACK_CLIENT_SECRET=
 # TRAITORS_HOST_CODE=
 # Optional. Signed-in emails, comma-separated, who are the host without the code.
 # TRAITORS_HOSTS=ada@supremeopti.com
-# Optional. Forehead names for Guess Who groups 1, 2 and 3, separated by |.
-# TRAITORS_FOREHEADS=Britney Spears|Johnny Depp|Santa Claus
+# Optional. Who Am I names for rooms 1 to 7, separated by |. Missing rooms keep the default.
+# TRAITORS_FOREHEADS=Britney Spears|Johnny Depp|Santa Claus|Taylor Swift|Kim Kardashian|Beyoncé|Dwayne "The Rock" Johnson
