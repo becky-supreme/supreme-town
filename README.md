@@ -93,7 +93,7 @@ A shared screen opens large for everyone else, in the space under the camera str
 
 Account Management's Christmas meeting lives under the town. On Main Street, just past the bikes, a garlanded stair goes down to a candlelit castle. A hedge maze off the south edge of the lounge is part of the present hunt. The rest of the town is unchanged, including who can hear whom upstairs.
 
-Downstairs, everyone in the hall hears each other, the same way the meeting room works. The three Guess Who rooms are separate: a group only hears itself. Stepping back into the hall leaves that room. Coming back upstairs takes the cloak off.
+Downstairs, the gold circle around the Round Table is its own room: everyone inside it hears each other, and nobody outside the circle hears them. The lounge sofas, the bar and the supper table are three more rooms, and the seven Who Am I rooms along the north wall are separate again. The rest of the hall hears itself. Coming back upstairs takes the cloak off. Press Q downstairs and you throw little Christmas trees (with a few snowflakes and baubles) instead of confetti. Gallery, on the bottom bar, enlarges everyone's camera; click a tile to focus one person, and Close gallery goes back.
 
 **Host.** Ordinary players cannot open a vote, assign roles, start the parcel or Guess Who, or hide the presents again. Set one of these on the server (Railway variables on the `supreme-town` service):
 
@@ -101,8 +101,8 @@ Downstairs, everyone in the hall hears each other, the same way the meeting room
 TRAITORS_HOST_CODE=a-long-passcode
 # Optional. Signed-in emails who are the host without typing the code.
 # TRAITORS_HOSTS=ada@supremeopti.com,blair@supremeopti.com
-# Optional. The three Guess Who forehead names, group 1 then 2 then 3.
-# TRAITORS_FOREHEADS=Britney Spears|Johnny Depp|Santa Claus
+# Optional. The seven Who Am I names, room 1 through room 7, separated by |.
+# TRAITORS_FOREHEADS=Britney Spears|Johnny Depp|Santa Claus|Taylor Swift|Kim Kardashian|Beyoncé|Dwayne "The Rock" Johnson
 ```
 
 Leave the code unset and nobody can host, unless their email is on `TRAITORS_HOSTS`. In the town, the host opens **Party**, types the code, and presses **I'm the host**. It lasts until they leave. Everyone else can open Party to vote, see the present tally, and read clues their group has earned. A role card in the corner is only on that person's own screen.
@@ -110,9 +110,9 @@ Leave the code unset and nobody can host, unless their email is on `TRAITORS_HOS
 How the host runs the evening:
 
 1. **Roles.** In Party, set each person to Faithful or Traitor and press **Save roles**. They see only their own card. Traitors see the other Traitors. Nobody else does.
-2. **Round Table.** Twenty chairs around the table. People sit by standing on a chair. **Open vote**, they vote for someone at the table, then **Reveal vote**. A tie asks the host to pick. **Reveal Faithful or Traitor** shows the role that was saved for the banished person.
-3. **Pass the parcel.** With at least two people seated, **Start pass the parcel**. The present moves around the table and stops on someone at random. That person's next banishment vote counts as 2, and everyone can see **Double vote** over their head. It is used up when the vote is revealed.
-4. **Guess Who.** Three rooms are labelled Group 1, 2 and 3. Stand at the lectern just outside them and press **E** or **X** (or **Start Guess Who** in Party). One random person in each occupied room gets a name on their forehead — Britney Spears, Johnny Depp and Santa Claus, unless `TRAITORS_FOREHEADS` says otherwise. Everyone sees it except the person wearing it. A 10 minute clock shows for the whole town. Write up to three clues in Party (they are not filled in for you) and press **Save clues**. **Group N guessed right** gives that group the next clue, and stops at 3. **Clear the names** ends the round without taking the clues back.
+2. **Round Table.** Twenty chairs inside a gold circle on the floor. Anyone standing inside the circle can vote. **Summon to the Round Table** brings every person who has a role straight downstairs and seats them in a free chair, wherever they were, including upstairs and in the other castle rooms. Someone who has already been banished is stood just outside the circle instead of being given a chair. Everyone sees "The Round Table is called". When a vote is open, a box in the middle of the screen lists every name in the circle. The host sees who has voted and who has not, not who they voted for. **Reveal vote** shows the tally. A tie asks the host to pick. **Reveal Faithful or Traitor** shows the saved role.
+3. **Pass the parcel.** With at least two people inside the circle, **Start pass the parcel**. The present moves around them and stops on someone at random. That person's next banishment vote counts as 2, and everyone can see **Double vote** over their head. It is used up when the vote is revealed.
+4. **Who Am I.** Seven rooms along the north wall, each with a pillar and its own name. The defaults are Britney Spears, Johnny Depp, Santa Claus, Taylor Swift, Kim Kardashian, Beyoncé and Dwayne "The Rock" Johnson. The host can edit those names or press **Reshuffle names**. **Start Who Am I** begins a 5 minute clock. The Minutes box changes that length, from 1 to 30, including a round that is already running. Someone in the room walks up to the pillar and presses **E** to be the guesser. Everyone else who stands at that pillar sees the name. The guesser never receives it. Write up to seven clues and press **Save clues**. **Room N guessed right** gives that room the next clue, and stops at 7. **End the round** clears the guessers.
 5. **Presents.** Seven plain cupboards are tucked around the town (a bookshelf gap, the lounge corner, the meeting room, the kitchen, by the globe, the edge of the kitchen street, and the far corner of the bar). Walk up and press **E**. The tally is on the Party button's screen and in the corner. The hedge maze, marked Present maze on the lounge floor, ends in a glowing present that is empty. **Hide the presents again** puts them all back.
 
 ## The arcade

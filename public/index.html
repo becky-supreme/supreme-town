@@ -28,6 +28,14 @@
   button { cursor: pointer; }
 
   #videos { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; z-index: 8; max-width: 90vw; }
+  body.gallery #videos {
+    inset: 56px 12px 92px 12px; top: 56px; left: 12px; right: 12px; bottom: 92px;
+    transform: none; width: auto; max-width: none; z-index: 14; pointer-events: none;
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    grid-auto-rows: minmax(120px, 1fr); align-content: stretch; gap: 10px;
+  }
+  body.gallery #videos .tile { width: 100%; height: 100%; min-height: 120px; pointer-events: auto; cursor: zoom-in; flex: unset; }
+  body.gallery #videos .tile.spot { grid-column: 1 / -1; min-height: min(52vh, 480px); cursor: zoom-out; }
   .tile { position: relative; width: 132px; height: 99px; border-radius: 10px; overflow: hidden; background: #0e0c1c; border: 2px solid var(--line); flex: none; }
   .tile video { width: 100%; height: 100%; object-fit: cover; display: block; }
   .tile.me video { transform: scaleX(-1); }
@@ -282,6 +290,7 @@
   <button id="btnDance" title="Dance (or press V)">Dance</button>
   <button id="btnDecor" title="Add something to the town with AI, like a birthday cake">Decorate</button>
   <button id="btnSound" title="Turn sound effects and music on or off">Sound on</button>
+  <button id="btnGallery" title="Show everyone's camera large, like a gallery">Gallery</button>
   <button id="btnScreen" title="Show your screen to the people you're talking to">Share screen</button>
   <button id="btnRec" title="Record the call you are in to a video file on your computer">Record</button>
   <div id="status" role="group" aria-label="Your status">

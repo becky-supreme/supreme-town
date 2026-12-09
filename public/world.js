@@ -18,7 +18,7 @@ export const DESK_RADIUS = 1.8;
 export const ROOM = { x0: 40, y0: 0, x1: 45, y1: 8 }; // the meeting room
 export function zoneOf(x, y) {
   const i = Math.floor(x), j = Math.floor(y);
-  // The castle and its three Guess Who rooms are shared spaces of their own.
+  // The castle and its seven Who Am I rooms are shared spaces of their own.
   // Checked first so a far-away tile can never fall through into the town.
   const party = traitorsZone(x, y);
   if (party) return party;

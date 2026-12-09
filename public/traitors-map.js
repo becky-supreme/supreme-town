@@ -24,11 +24,35 @@ export const DUNGEON_FLOOR = { x: OX, y: OY, w: DW, h: DH };
 export const MAZE_FLOOR = { x: MX, y: MY, w: MW, h: MH };
 export const CORRIDOR_FLOOR = { x: 4, y: 44, w: 1, h: 2 };
 
-export const GROUP_SPOTS = [
-  { group: 1, x: OX + 6, y: OY + 4 },
-  { group: 2, x: OX + 20, y: OY + 4 },
-  { group: 3, x: OX + 34, y: OY + 4 },
+// Seven Who Am I rooms along the north wall: six for groups of 3, one wider
+// room for the pair, which is 20 people. Each room is walled off and has a pillar.
+export const ROOM_COUNT = 7;
+export const ROOMS = [
+  { group: 1, x0: 1, x1: 4, y0: 1, y1: 7, door: 2, pillar: [3, 5], spot: [1, 2] },
+  { group: 2, x0: 6, x1: 9, y0: 1, y1: 7, door: 8, pillar: [7, 5], spot: [6, 2] },
+  { group: 3, x0: 11, x1: 14, y0: 1, y1: 7, door: 13, pillar: [12, 5], spot: [11, 2] },
+  { group: 4, x0: 16, x1: 19, y0: 1, y1: 7, door: 18, pillar: [17, 5], spot: [16, 2] },
+  { group: 5, x0: 21, x1: 24, y0: 1, y1: 7, door: 23, pillar: [22, 5], spot: [21, 2] },
+  { group: 6, x0: 26, x1: 29, y0: 1, y1: 7, door: 28, pillar: [27, 5], spot: [26, 2] },
+  { group: 7, x0: 31, x1: 40, y0: 1, y1: 7, door: 36, pillar: [33, 5], spot: [38, 3] },
 ];
+export const GROUP_SPOTS = ROOMS.map((r) => ({ group: r.group, x: OX + r.spot[0], y: OY + r.spot[1] }));
+function roomWalls() {
+  const walls = [];
+  for (let n = 0; n < ROOMS.length - 1; n++) {
+    walls.push({ id: `castle-room-wall-${n}`, x: ROOMS[n].x1 + 1, y: 1, w: 1, d: 7 });
+  }
+  const doors = new Set(ROOMS.map((r) => r.door));
+  let x = 1, seg = 0;
+  while (x <= 40) {
+    if (doors.has(x)) { x++; continue; }
+    let x2 = x;
+    while (x2 <= 40 && !doors.has(x2)) x2++;
+    walls.push({ id: `castle-door-${seg++}`, x, y: 8, w: x2 - x, d: 1 });
+    x = x2;
+  }
+  return walls;
+}
 export const HALL_SPOTS = [
   { x: OX + 8, y: OY + 16 },
   { x: OX + 32, y: OY + 18 },
@@ -255,6 +279,92 @@ function fakePresent() {
     B(0.4, 0.4, 0.7, 0.2, 0.2, 0.12, '#f2e2a0', true),
   ];
 }
+function sofaDark() {
+  return [
+    B(0.05, 0.12, 0, 1.9, 0.78, 0.12, '#1a1214'),
+    B(0.05, 0.12, 0.12, 1.9, 0.78, 0.28, '#3a1820'),
+    B(0.05, 0.12, 0.4, 1.9, 0.22, 0.42, '#4a2030'),
+    B(0.05, 0.34, 0.4, 0.16, 0.52, 0.28, '#4a2030'),
+    B(1.79, 0.34, 0.4, 0.16, 0.52, 0.28, '#4a2030'),
+    B(0.3, 0.4, 0.46, 0.28, 0.16, 0.16, '#c9a227'),
+  ];
+}
+function armour() {
+  return [
+    B(0.28, 0.28, 0, 0.44, 0.44, 0.12, '#2a241c'),
+    B(0.34, 0.34, 0.12, 0.32, 0.32, 0.72, '#9aa3b2'),
+    B(0.3, 0.3, 0.84, 0.4, 0.4, 0.3, '#d5dbe4'),
+    B(0.16, 0.38, 0.5, 0.16, 0.14, 0.42, '#9aa3b2'),
+    B(0.68, 0.38, 0.5, 0.16, 0.14, 0.42, '#9aa3b2'),
+    B(0.4, 0.7, 0.95, 0.08, 0.04, 0.16, '#c9a227', true),
+  ];
+}
+function brazier() {
+  return [
+    B(0.12, 0.12, 0, 0.76, 0.76, 0.12, '#2a2118'),
+    B(0.26, 0.26, 0.12, 0.48, 0.48, 0.55, '#3a3028'),
+    B(0.14, 0.14, 0.67, 0.72, 0.72, 0.16, '#4a3828'),
+    B(0.24, 0.24, 0.8, 0.52, 0.52, 0.28, '#ff6a1a', true),
+    B(0.36, 0.36, 1.02, 0.28, 0.28, 0.24, '#ffd24a', true),
+  ];
+}
+function fireplace() {
+  return [
+    B(0, 0.1, 0, 2, 0.9, 1.55, '#5c554c'),
+    B(0.18, 0.32, 0.18, 1.64, 0.52, 0.95, '#1a100c'),
+    B(0.4, 0.42, 0.22, 1.2, 0.32, 0.48, '#ff7a2a', true),
+    B(0.7, 0.48, 0.58, 0.55, 0.22, 0.32, '#ffd24a', true),
+    B(0.12, 0.18, 1.28, 0.32, 0.16, 0.42, '#6e1020'),
+    B(1.55, 0.18, 1.28, 0.32, 0.16, 0.42, '#1d4a32'),
+    B(0.15, 0.12, 1.62, 1.7, 0.16, 0.12, '#1d4a32'),
+    B(0.4, 0.1, 1.7, 0.12, 0.12, 0.12, '#c9a227', true),
+    B(1.4, 0.1, 1.7, 0.12, 0.12, 0.12, '#6e1020', true),
+  ];
+}
+function namePillar() {
+  return [
+    B(0.18, 0.18, 0, 0.64, 0.64, 0.14, '#3a342f'),
+    B(0.26, 0.26, 0.14, 0.48, 0.48, 1.7, '#7a7168'),
+    B(0.12, 0.12, 1.84, 0.76, 0.76, 0.16, '#4a433c'),
+    B(0.22, 0.7, 1.15, 0.56, 0.08, 0.36, '#2a1814'),
+    B(0.34, 0.76, 1.24, 0.32, 0.04, 0.1, '#c9a227', true),
+    B(0.3, 0.28, 1.95, 0.4, 0.4, 0.08, '#1d4a32'),
+  ];
+}
+function castleBar() {
+  return [
+    B(0, 0.12, 0, 4, 0.78, 0.95, '#2a2030'),
+    B(0, 0.05, 0.95, 4, 0.88, 0.08, '#120e14'),
+    B(0.3, 0.25, 1.03, 0.16, 0.16, 0.22, '#c9a227', true),
+    B(1.4, 0.22, 1.03, 0.14, 0.14, 0.28, '#6e1020', true),
+    B(2.5, 0.25, 1.03, 0.16, 0.16, 0.2, '#ffd24a', true),
+    B(3.3, 0.22, 1.03, 0.14, 0.14, 0.26, '#1d4a32', true),
+  ];
+}
+function supperTable() {
+  return [
+    B(0.2, 0.2, 0, 0.2, 0.2, 0.62, '#2a2118'),
+    B(1.6, 0.2, 0, 0.2, 0.2, 0.62, '#2a2118'),
+    B(0.2, 1.6, 0, 0.2, 0.2, 0.62, '#2a2118'),
+    B(1.6, 1.6, 0, 0.2, 0.2, 0.62, '#2a2118'),
+    B(0.08, 0.08, 0.62, 1.84, 1.84, 0.1, '#4a3828'),
+    B(0.45, 0.5, 0.72, 0.4, 0.35, 0.08, '#f4f0e6'),
+    B(1.1, 0.9, 0.72, 0.35, 0.35, 0.1, '#6e1020'),
+    B(0.7, 1.2, 0.72, 0.2, 0.2, 0.16, '#1d4a32'),
+  ];
+}
+function chandelier() {
+  return [
+    B(0.46, 0.46, 1.7, 0.08, 0.08, 0.7, '#c9a227'),
+    B(0.15, 0.15, 1.55, 0.7, 0.7, 0.08, '#c9a227', true),
+    B(0.2, 0.2, 1.35, 0.12, 0.12, 0.22, '#e6d2a8'),
+    B(0.68, 0.2, 1.35, 0.12, 0.12, 0.22, '#e6d2a8'),
+    B(0.2, 0.68, 1.35, 0.12, 0.12, 0.22, '#e6d2a8'),
+    B(0.68, 0.68, 1.35, 0.12, 0.12, 0.22, '#e6d2a8'),
+    B(0.2, 0.2, 1.52, 0.12, 0.12, 0.1, '#ffb060', true),
+    B(0.68, 0.68, 1.52, 0.12, 0.12, 0.1, '#ffb060', true),
+  ];
+}
 function lectern() {
   return [
     B(0.22, 0.18, 0, 0.56, 0.64, 0.95, '#2a2420'),
@@ -302,19 +412,24 @@ block(0, 0, DW, 1);
 block(0, DH - 1, DW, 1);
 block(0, 1, 1, DH - 2);
 block(DW - 1, 1, 1, DH - 2);
-block(1, 9, 5, 1);
-block(7, 9, 13, 1);
-block(21, 9, 13, 1);
-block(35, 9, 6, 1);
-block(13, 1, 1, 8);
-block(27, 1, 1, 8);
+for (const w of roomWalls()) block(w.x, w.y, w.w, w.d);
 block(TABLE_X, TABLE_Y, TABLE_W, TABLE_D);
 block(3, 30, 1, 1);
-for (const [x, y] of [[2, 14], [38, 14], [2, 30], [38, 30], [2, 2], [11, 2], [15, 2], [25, 2], [29, 2], [39, 2]]) block(x, y, 1, 1);
+for (const [x, y] of [[2, 14], [38, 14], [2, 30], [38, 30]]) block(x, y, 1, 1);
 block(20, 11, 1, 1);
 block(19, 33, 2, 1);
+// Pillars in the seven Who Am I rooms, and the hangout furniture.
+for (const r of ROOMS) block(r.pillar[0], r.pillar[1], 1, 1);
+for (const [x, y] of [[2, 12], [39, 12], [2, 26], [3, 26], [10, 15], [31, 15], [8, 27], [37, 27], [7, 17]]) block(x, y, 1, 1);
+block(2, 16, 2, 1);
+block(5, 16, 2, 1);
+block(33, 16, 4, 1);
+block(33, 29, 2, 2);
 
 const seats = ringSeats(blocked);
+for (const [x, y, face] of [[2, 18, 'y-'], [4, 18, 'y-'], [6, 18, 'y-'], [3, 19, 'y-'], [34, 18, 'y-'], [36, 18, 'y-'], [32, 29, 'x+'], [35, 29, 'x-'], [33, 28, 'y+'], [34, 31, 'y-']]) {
+  seats.push({ x: OX + x, y: OY + y, face, type: 'armchair', color: '#3a2428' });
+}
 
 const objects = [];
 const add = (id, x, y, w, d, boxes, extra = {}) => objects.push({ id, x, y, w, d, boxes, ...extra });
@@ -323,20 +438,28 @@ add('castle-north', OX, OY, DW, 1, northWall());
 add('castle-south', OX, OY + DH - 1, DW, 1, sideSpanSouth());
 add('castle-west', OX, OY + 1, 1, DH - 2, sideWall(DH - 2, 'west'));
 add('castle-east', OX + DW - 1, OY + 1, 1, DH - 2, sideWall(DH - 2, 'east'));
-add('castle-door-a', OX + 1, OY + 9, 5, 1, divider(5, 1));
-add('castle-door-b', OX + 7, OY + 9, 13, 1, divider(13, 1));
-add('castle-door-c', OX + 21, OY + 9, 13, 1, divider(13, 1));
-add('castle-door-d', OX + 35, OY + 9, 6, 1, divider(6, 1));
-add('castle-split-a', OX + 13, OY + 1, 1, 8, divider(1, 8));
-add('castle-split-b', OX + 27, OY + 1, 1, 8, divider(1, 8));
+for (const w of roomWalls()) add(w.id, OX + w.x, OY + w.y, w.w, w.d, divider(w.w, w.d));
 add('round-table', OX + TABLE_X, OY + TABLE_Y, TABLE_W, TABLE_D, [], { decor: 'round-table' });
 add('castle-tree', OX + 3, OY + 30, 1, 1, tree());
-for (const [n, [x, y]] of [[2, 14], [38, 14], [2, 30], [38, 30], [2, 2], [11, 2], [15, 2], [25, 2], [29, 2], [39, 2]].entries()) {
+for (const [n, [x, y]] of [[2, 14], [38, 14], [2, 30], [38, 30]].entries()) {
   add(`castle-candle-${n}`, OX + x, OY + y, 1, 1, candle());
 }
 add('traitors-down', 9, 10, 2, 2, hatch(), { kind: 'portal', portal: 'down', label: 'Go down to the Christmas party', decor: 'traitors-hatch' });
 add('traitors-up', OX + 19, OY + 33, 2, 1, stairBack(), { kind: 'portal', portal: 'up', label: 'Back up to town' });
 add('guess-panel', OX + 20, OY + 11, 1, 1, lectern(), { kind: 'host-panel', label: 'Start Guess Who', decor: 'guess-panel' });
+for (const r of ROOMS) add(`pillar-${r.group}`, OX + r.pillar[0], OY + r.pillar[1], 1, 1, namePillar(), { kind: 'pillar', group: r.group, label: `Room ${r.group} pillar` });
+add('castle-fireplace', OX + 2, OY + 26, 2, 1, fireplace());
+add('armour-w', OX + 2, OY + 12, 1, 1, armour());
+add('armour-e', OX + 39, OY + 12, 1, 1, armour());
+add('brazier-w', OX + 10, OY + 15, 1, 1, brazier());
+add('brazier-e', OX + 31, OY + 15, 1, 1, brazier());
+add('castle-tree-2', OX + 8, OY + 27, 1, 1, tree());
+add('castle-tree-3', OX + 37, OY + 27, 1, 1, tree());
+add('hang-sofa-1', OX + 2, OY + 16, 2, 1, sofaDark());
+add('hang-sofa-2', OX + 5, OY + 16, 2, 1, sofaDark());
+add('hang-lamp', OX + 7, OY + 17, 1, 1, chandelier());
+add('castle-bar', OX + 33, OY + 16, 4, 1, castleBar());
+add('supper-table', OX + 33, OY + 29, 2, 2, supperTable());
 
 for (const p of PRESENTS) add(`present-${p.id}`, p.x, p.y, 1, 1, cupboard(), { kind: 'cupboard', presentId: p.id });
 
@@ -380,24 +503,64 @@ export function insideMap(i, j) {
 }
 export function guessGroup(x, y) {
   const i = Math.floor(x) - OX, j = Math.floor(y) - OY;
-  if (j < 1 || j > 8) return 0;
-  if (i >= 1 && i <= 12) return 1;
-  if (i >= 14 && i <= 26) return 2;
-  if (i >= 28 && i <= 40) return 3;
-  return 0;
+  const room = ROOMS.find((r) => i >= r.x0 && i <= r.x1 && j >= r.y0 && j <= r.y1);
+  return room ? room.group : 0;
+}
+// The gold ring on the floor. Anyone inside hears the others inside it, and
+// nobody across the ring.
+export const TABLE_RADIUS = 8;
+export function tableCenter() {
+  return { x: OX + TABLE_CX, y: OY + TABLE_CY };
+}
+// Standing room just outside the gold circle, for someone who has been banished.
+// They can see the table. They are not on a chair, and they are not inside the circle.
+export const SPECTATOR_SPOTS = [
+  { x: OX + 20, y: OY + 31, face: 'y-' },
+  { x: OX + 11, y: OY + 22, face: 'x+' },
+  { x: OX + 30, y: OY + 22, face: 'x-' },
+];
+export function inTableCircle(x, y) {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+  const c = tableCenter();
+  return Math.hypot(x - c.x, y - c.y) <= TABLE_RADIUS;
+}
+const HANGOUTS = [
+  { id: 'traitors-sofas', name: 'Castle lounge', x0: 2, y0: 16, x1: 7, y1: 20 },
+  { id: 'traitors-bar', name: 'Castle bar', x0: 33, y0: 16, x1: 39, y1: 20 },
+  { id: 'traitors-lunch', name: 'Castle supper table', x0: 32, y0: 28, x1: 39, y1: 32 },
+];
+export const HANGOUT_SPOTS = [
+  { zone: 'traitors-sofas', x: OX + 4, y: OY + 18 },
+  { zone: 'traitors-bar', x: OX + 35, y: OY + 18 },
+  { zone: 'traitors-lunch', x: OX + 35, y: OY + 30 },
+];
+export const PILLARS = ROOMS.map((r) => ({ group: r.group, x: OX + r.pillar[0], y: OY + r.pillar[1] }));
+export function nearPillar(x, y) {
+  let group = 0, best = 2.4;
+  for (const p of PILLARS) {
+    const d = Math.hypot(x - (p.x + 0.5), y - (p.y + 0.5));
+    if (d <= best) { best = d; group = p.group; }
+  }
+  return group;
 }
 // Shared-room id for the castle, or null when this tile is ordinary town.
-// The three Guess Who rooms are their own rooms so a group cannot hear the others.
+// Guess Who rooms, the round-table circle, and the three hangouts are each
+// their own room. The rest of the hall is one room.
 export function traitorsZone(x, y) {
   if (!inDungeon(x, y)) return null;
   const g = guessGroup(x, y);
-  return g ? `traitors-g${g}` : 'traitors';
+  if (g) return `traitors-g${g}`;
+  if (inTableCircle(x, y)) return 'traitors-table';
+  const i = Math.floor(x) - OX, j = Math.floor(y) - OY;
+  for (const h of HANGOUTS) {
+    if (i >= h.x0 && i <= h.x1 && j >= h.y0 && j <= h.y1) return h.id;
+  }
+  return 'traitors';
 }
 export function wearingCloak(x, y) { return inDungeon(x, y); }
 
-const seatKeys = new Set(seats.map((s) => `${s.x},${s.y}`));
 export function atRoundTable(x, y) {
-  return seatKeys.has(`${Math.floor(x)},${Math.floor(y)}`);
+  return inTableCircle(x, y);
 }
 export function isBesideTile(o, i, j) {
   const w = o.w ?? 1, d = o.d ?? 1;
@@ -406,19 +569,19 @@ export function isBesideTile(o, i, j) {
 export function areaName(x, y) {
   const g = guessGroup(x, y);
   if (g) return `Guess Who, group ${g}`;
+  if (inTableCircle(x, y)) return 'Round Table';
+  const i = Math.floor(x) - OX, j = Math.floor(y) - OY;
+  for (const h of HANGOUTS) {
+    if (inDungeon(x, y) && i >= h.x0 && i <= h.x1 && j >= h.y0 && j <= h.y1) return h.name;
+  }
   if (inDungeon(x, y)) return "The Traitors' castle";
-  const i = Math.floor(x), j = Math.floor(y);
   if (inMazeTile(i, j)) return 'Present maze';
   if (inCorridorTile(i, j)) return 'Path to the present maze';
   return null;
 }
 
 export const PLAQUES = [
-  { text: 'CHRISTMAS PARTY', x: OX + 3.2, y: OY + 2.2, z: 2.05, h: 0.28, color: '#e7c56a' },
-  { text: 'CHRISTMAS PARTY', x: OX + 16.4, y: OY + 2.2, z: 2.05, h: 0.28, color: '#e7c56a' },
-  { text: 'CHRISTMAS PARTY', x: OX + 30.2, y: OY + 2.2, z: 2.05, h: 0.28, color: '#e7c56a' },
-  { text: 'GROUP 1', x: OX + 6.2, y: OY + 5.4, z: 1.45, h: 0.24, color: '#e6d0d0' },
-  { text: 'GROUP 2', x: OX + 19.6, y: OY + 5.4, z: 1.45, h: 0.24, color: '#e6d0d0' },
-  { text: 'GROUP 3', x: OX + 33.2, y: OY + 5.4, z: 1.45, h: 0.24, color: '#e6d0d0' },
-  { text: 'CHRISTMAS PARTY', x: OX + 14.5, y: OY + 17.2, z: 2.55, h: 0.46, color: '#e7c56a' },
+  ...ROOMS.map((r) => ({ text: `ROOM ${r.group}`, x: OX + r.x0 + 0.2, y: OY + 2.4, z: 2.15, h: 0.22, color: '#e6d0d0' })),
+  { text: 'CHRISTMAS PARTY', x: OX + 14.5, y: OY + 12.2, z: 2.55, h: 0.46, color: '#e7c56a' },
+  { text: 'WHO AM I', x: OX + 16, y: OY + 10.2, z: 2.15, h: 0.32, color: '#e7c56a' },
 ];

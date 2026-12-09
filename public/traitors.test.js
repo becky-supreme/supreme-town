@@ -8,8 +8,9 @@ import { WebSocket } from 'ws';
 import { zoneOf, spatiallyNear, staticObjects, CHAIRS } from './world.js';
 import { cloakBoxes } from './avatar.js';
 import {
-  atRoundTable, wearingCloak, guessGroup, GROUP_SPOTS, HALL_SPOTS, DECOY, PRESENTS, inDungeon,
+  atRoundTable, wearingCloak, guessGroup, GROUP_SPOTS, HALL_SPOTS, HANGOUT_SPOTS, DECOY, PRESENTS, inDungeon, PILLARS, nearPillar, inTableCircle, SPECTATOR_SPOTS,
 } from './traitors-map.js';
+import { viewFog } from './view-fog.js';
 import { createParty, codeOk, emailIsHost, tallyVotes, buildRoute, DEFAULT_FOREHEADS } from './traitors.js';
 
 const person = (id, name, x, y, key = id) => ({ id, name, key, x, y, host: false });
@@ -28,20 +29,41 @@ test('the town hears the same rooms it did before the party', () => {
 });
 
 test('Guess Who rooms are isolated from each other and from the hall', () => {
-  const [a, b, c] = GROUP_SPOTS.map((s) => ({ x: s.x + 0.5, y: s.y + 0.5 }));
+  assert.equal(GROUP_SPOTS.length, 7);
+  const spots = GROUP_SPOTS.map((s) => ({ x: s.x + 0.5, y: s.y + 0.5 }));
+  const [a] = spots;
   const hall = { x: HALL_SPOTS[0].x + 0.5, y: HALL_SPOTS[0].y + 0.5 };
   const hall2 = { x: HALL_SPOTS[1].x + 0.5, y: HALL_SPOTS[1].y + 0.5 };
-  assert.equal(zoneOf(a.x, a.y), 'traitors-g1');
-  assert.equal(zoneOf(b.x, b.y), 'traitors-g2');
-  assert.equal(zoneOf(c.x, c.y), 'traitors-g3');
+  spots.forEach((s, i) => assert.equal(zoneOf(s.x, s.y), `traitors-g${i + 1}`));
+  for (let i = 0; i < spots.length; i++) {
+    for (let j = i + 1; j < spots.length; j++) assert.equal(spatiallyNear(spots[i], spots[j]), false);
+  }
   assert.equal(zoneOf(hall.x, hall.y), 'traitors');
-  assert.equal(spatiallyNear(a, b), false);
-  assert.equal(spatiallyNear(a, c), false);
-  assert.equal(spatiallyNear(b, c), false);
+  assert.equal(zoneOf(tableCenterish().x, tableCenterish().y), 'traitors-table');
   assert.equal(spatiallyNear(a, hall), false);
   assert.equal(spatiallyNear(hall, hall2), true);
   assert.equal(spatiallyNear(a, { x: 10.5, y: 12.5 }), false);
+  const inside = { x: HALL_SPOTS[0].x + 0.5, y: HALL_SPOTS[0].y + 0.5 };
+  const table = tableCenterish();
+  assert.equal(spatiallyNear(table, { x: table.x + 2, y: table.y }), true);
+  assert.equal(spatiallyNear(table, inside), false);
+  assert.equal(spatiallyNear(inside, table), false);
+  for (const h of HANGOUT_SPOTS) {
+    const p = { x: h.x + 0.5, y: h.y + 0.5 };
+    assert.equal(zoneOf(p.x, p.y), h.zone, h.zone);
+    assert.equal(spatiallyNear(p, table), false);
+    assert.equal(spatiallyNear(p, inside), false);
+  }
+  assert.equal(spatiallyNear(
+    { x: HANGOUT_SPOTS[0].x + 0.5, y: HANGOUT_SPOTS[0].y + 0.5 },
+    { x: HANGOUT_SPOTS[1].x + 0.5, y: HANGOUT_SPOTS[1].y + 0.5 },
+  ), false);
 });
+
+function tableCenterish() {
+  const spot = CHAIRS.find((c) => c.y > 300 && inTableCircle(c.x + 0.5, c.y + 0.5));
+  return { x: spot.x + 0.5, y: spot.y + 0.5 };
+}
 
 test('cloaks are only worn underground and leave the face clear', () => {
   assert.equal(wearingCloak(10.5, 12.5), false);
@@ -55,8 +77,18 @@ test('cloaks are only worn underground and leave the face clear', () => {
   assert.ok(cloakBoxes('#ff00aa').some((b) => b.color === '#ff00aa'));
 });
 
+test('zooming out cannot hide the world behind the fog', () => {
+  for (const distance of [12, 31, 103]) {
+    for (const underground of [false, true]) {
+      const fog = viewFog({ distance, underground });
+      assert.ok(fog.far > distance + 24, `far ${fog.far} distance ${distance}`);
+      assert.ok(fog.near < fog.far);
+    }
+  }
+});
+
 test('the round table has 20 seats and the maze decoy is not a present', () => {
-  const seats = CHAIRS.filter((c) => c.y > 300);
+  const seats = CHAIRS.filter((c) => c.y > 300 && inTableCircle(c.x + 0.5, c.y + 0.5));
   assert.equal(seats.length, 20);
   const seen = new Set(seats.map((c) => `${c.x},${c.y}`));
   assert.equal(seen.size, 20);
@@ -64,7 +96,12 @@ test('the round table has 20 seats and the maze decoy is not a present', () => {
   assert.equal(PRESENTS.some((p) => p.x === DECOY.x && p.y === DECOY.y), false);
   const solid = new Set();
   for (const o of staticObjects()) for (let i = 0; i < o.w; i++) for (let j = 0; j < o.d; j++) solid.add(`${o.x + i},${o.y + j}`);
-  for (const s of [...GROUP_SPOTS, ...HALL_SPOTS]) assert.equal(solid.has(`${s.x},${s.y}`), false, `${s.x},${s.y} is blocked`);
+  for (const s of [...GROUP_SPOTS, ...HALL_SPOTS, ...SPECTATOR_SPOTS]) assert.equal(solid.has(`${s.x},${s.y}`), false, `${s.x},${s.y} is blocked`);
+  for (const s of SPECTATOR_SPOTS) {
+    assert.equal(inTableCircle(s.x + 0.5, s.y + 0.5), false);
+    assert.equal(inDungeon(s.x + 0.5, s.y + 0.5), true);
+    assert.equal(seats.some((c) => c.x === s.x && c.y === s.y), false);
+  }
   assert.equal(guessGroup(GROUP_SPOTS[0].x + 0.5, GROUP_SPOTS[0].y + 0.5), 1);
 });
 
@@ -106,17 +143,25 @@ test('roles, foreheads and clues stay private', () => {
   assert.equal(asHost.roles.blair, 'traitor');
   assert.equal(asHost.roles.cam, 'faithful');
 
-  assert.match(game.startGuess(false, people).error, /host/);
-  assert.equal(game.startGuess(true, people).ok, true);
-  const wearer = game.view(cam, people);
-  assert.equal(wearer.guess.foreheads.some((f) => f.id === 'cam'), false);
-  const other = game.view(dee, people);
-  const cams = other.guess.foreheads.find((f) => f.id === 'cam');
-  assert.equal(cams.name, DEFAULT_FOREHEADS[0]);
-  assert.equal(other.guess.foreheads.some((f) => f.id === 'dee'), false);
-  const hostWearer = game.view({ ...cam, host: true }, people);
-  assert.equal(hostWearer.foreheadNames[0], null);
-  assert.equal(hostWearer.foreheadNames[1], DEFAULT_FOREHEADS[1]);
+  assert.match(game.startGuess(false).error, /host/);
+  assert.equal(game.startGuess(true).ok, true);
+  const pillar = PILLARS[0];
+  const guesser = { ...cam, x: pillar.x + 1.5, y: pillar.y + 0.5 };
+  assert.equal(nearPillar(guesser.x, guesser.y), 1);
+  assert.equal(guessGroup(guesser.x, guesser.y), 1);
+  assert.equal(game.claimGuesser(guesser).ok, true);
+  const hidden = game.view(guesser, people.map((p) => (p.id === 'cam' ? guesser : p)));
+  assert.equal(hidden.pillar, null);
+  assert.equal(hidden.guess.youAreGuesser, 1);
+  assert.equal(JSON.stringify(hidden).includes(DEFAULT_FOREHEADS[0]), false);
+  const bystander = { ...dee, x: PILLARS[0].x + 1.5, y: PILLARS[0].y + 0.5 };
+  const shownName = game.view(bystander, people);
+  assert.equal(shownName.pillar.name, DEFAULT_FOREHEADS[0]);
+  const ownRoom = game.view({ ...dee, x: PILLARS[1].x + 1.5, y: PILLARS[1].y + 0.5 }, people);
+  assert.equal(ownRoom.pillar.name, DEFAULT_FOREHEADS[1]);
+  const hostGuesser = game.view({ ...guesser, host: true }, people);
+  assert.equal(hostGuesser.foreheadNames[0], null);
+  assert.equal(hostGuesser.foreheadNames[1], DEFAULT_FOREHEADS[1]);
 
   game.setClues(true, ['one', 'two', 'three']);
   assert.equal(game.markGuess(true, 1, people).ok, true);
@@ -128,11 +173,17 @@ test('roles, foreheads and clues stay private', () => {
   assert.equal(game.view(dee, people).yourClues.some((c) => c.text === 'one'), false);
   assert.equal(game.view(dee, people).yourClues.some((c) => c.text === 'two'), true);
   assert.equal(game.view({ ...alex, host: true }, people).yourClues.length, 3);
+  assert.equal(game.markGuess(true, 7, people).ok, true);
+  assert.equal(game.view({ ...alex, host: true }, people).clueLimit, 7);
 
   assert.match(game.castVote(alex, blair.id, people).error, /No vote/);
   game.openVote(true);
   assert.match(game.castVote(cam, alex.id, people).error, /Round Table/);
   assert.equal(game.castVote(alex, blair.id, people).ok, true);
+  const progress = game.view({ ...alex, host: true }, people);
+  assert.equal(progress.vote.table.find((p) => p.id === 'alex').voted, true);
+  assert.equal(progress.vote.table.find((p) => p.id === 'blair').voted, false);
+  assert.equal(progress.vote.table.some((p) => p.target), false);
   assert.equal(game.castVote(blair, alex.id, people).ok, true);
   const revealed = game.revealVote(true, null, people);
   assert.equal(revealed.ok, false);
@@ -144,6 +195,106 @@ test('roles, foreheads and clues stay private', () => {
   game.revealRole(true);
   assert.equal(game.view(cam, people).banished.role, 'traitor');
   assert.equal(game.view(cam, people).banished.shown, true);
+});
+
+test('Who Am I defaults to the seven names, and the host can edit or reshuffle them', () => {
+  assert.deepEqual(DEFAULT_FOREHEADS, [
+    'Britney Spears', 'Johnny Depp', 'Santa Claus', 'Taylor Swift',
+    'Kim Kardashian', 'Beyoncé', 'Dwayne "The Rock" Johnson',
+  ]);
+  const host = person('h', 'Host', 0, 0);
+  const game = createParty({ random: () => 0 });
+  assert.deepEqual(game.view({ ...host, host: true }, [host]).foreheadNames, DEFAULT_FOREHEADS);
+  assert.equal(game.setNames(false, ['Ada']).ok, false);
+  assert.equal(game.setNames(true, ['Ada', '', 'Santa Claus', 'Taylor Swift', 'Kim Kardashian', 'Beyoncé', 'Dwayne "The Rock" Johnson']).ok, true);
+  const edited = game.view({ ...host, host: true }, [host]).foreheadNames;
+  assert.equal(edited[0], 'Ada');
+  assert.equal(edited[1], 'Johnny Depp');
+  assert.equal(game.reshuffleNames(false).ok, false);
+  assert.equal(game.reshuffleNames(true).ok, true);
+  const shuffled = game.view({ ...host, host: true }, [host]).foreheadNames;
+  assert.deepEqual([...shuffled].sort(), [...edited].sort());
+  assert.notDeepEqual(shuffled, edited);
+
+  const quiet = createParty();
+  const pillar = PILLARS[0];
+  const guessingHost = { id: 'h', name: 'Host', key: 'h', host: true, x: pillar.x + 1.5, y: pillar.y + 0.5 };
+  quiet.startGuess(true);
+  assert.equal(quiet.claimGuesser(guessingHost).ok, true);
+  assert.equal(quiet.setNames(true, ['Nope', 'Johnny Depp', 'Santa Claus', 'Taylor Swift', 'Kim Kardashian', 'Beyoncé', 'Dwayne "The Rock" Johnson'], guessingHost).ok, true);
+  const hidden = quiet.view(guessingHost, [guessingHost]);
+  assert.equal(hidden.foreheadNames[0], null);
+  assert.equal(JSON.stringify(hidden).includes('Britney Spears'), false);
+  assert.equal(JSON.stringify(hidden).includes('Nope'), false);
+  const other = quiet.view({ id: 'o', name: 'Other', key: 'o', host: true, x: PILLARS[1].x + 1.5, y: PILLARS[1].y + 0.5 }, [guessingHost]);
+  assert.equal(other.foreheadNames[0], 'Britney Spears');
+});
+
+test('summon seats people with a role and stands the banished player beside the table', () => {
+  const game = createParty({ now: () => 10_000 });
+  const seats = CHAIRS.filter((c) => c.y > 300 && inTableCircle(c.x + 0.5, c.y + 0.5));
+  const host = person('host', 'Host', 2.5, 12.5, 'kh');
+  const fay = person('fay', 'Fay', 0.5, 32.5, 'kf');
+  const tia = person('tia', 'Tia', GROUP_SPOTS[0].x + 0.5, GROUP_SPOTS[0].y + 0.5, 'kt');
+  const sol = person('sol', 'Sol', HANGOUT_SPOTS[0].x + 0.5, HANGOUT_SPOTS[0].y + 0.5, 'ks');
+  const bea = person('bea', 'Bea', 40.5, 35.5, 'kb');
+  const una = person('una', 'Una', 20.5, 10.5, 'ku');
+  const people = [host, fay, tia, sol, bea, una];
+  assert.match(game.summon(false, people, seats, SPECTATOR_SPOTS).error, /host/);
+  assert.match(game.summon(true, people, seats, SPECTATOR_SPOTS).error, /role/);
+  game.setRoles(true, { fay: 'faithful', tia: 'traitor', sol: 'faithful', bea: 'traitor', host: 'faithful' }, people);
+  fay.x = seats[0].x + 0.5; fay.y = seats[0].y + 0.5;
+  tia.x = seats[1].x + 0.5; tia.y = seats[1].y + 0.5;
+  bea.x = seats[2].x + 0.5; bea.y = seats[2].y + 0.5;
+  game.openVote(true);
+  assert.equal(game.castVote(fay, bea.id, people).ok, true);
+  assert.equal(game.castVote(tia, bea.id, people).ok, true);
+  assert.equal(game.revealVote(true, null, people).ok, true);
+  fay.x = 0.5; fay.y = 32.5;
+  tia.x = GROUP_SPOTS[3].x + 0.5; tia.y = GROUP_SPOTS[3].y + 0.5;
+  sol.x = HANGOUT_SPOTS[1].x + 0.5; sol.y = HANGOUT_SPOTS[1].y + 0.5;
+  bea.x = 58.5; bea.y = 42.5;
+  host.x = 20.5; host.y = 10.5;
+  una.x = seats[0].x + 0.5; una.y = seats[0].y + 0.5;
+  const result = game.summon(true, people, seats, SPECTATOR_SPOTS);
+  assert.equal(result.ok, true, result.error);
+  const byId = new Map(result.moves.map((m) => [m.id, m]));
+  assert.equal(byId.has('una'), false);
+  const used = new Set();
+  for (const id of ['host', 'fay', 'tia', 'sol']) {
+    const m = byId.get(id);
+    assert.equal(m.kind, 'seat');
+    assert.equal(inTableCircle(m.x, m.y), true);
+    assert.equal(wearingCloak(m.x, m.y), true);
+    const tile = `${Math.floor(m.x)},${Math.floor(m.y)}`;
+    assert.equal(used.has(tile), false);
+    used.add(tile);
+    assert.notEqual(tile, `${seats[0].x},${seats[0].y}`);
+  }
+  const watch = byId.get('bea');
+  assert.equal(watch.kind, 'spectator');
+  assert.equal(inTableCircle(watch.x, watch.y), false);
+  assert.equal(inDungeon(watch.x, watch.y), true);
+  assert.equal(wearingCloak(watch.x, watch.y), true);
+  assert.equal(seats.some((s) => s.x === Math.floor(watch.x) && s.y === Math.floor(watch.y)), false);
+  assert.equal(game.view(una, people).notice.text, 'The Round Table is called');
+  assert.match(game.summon(true, people, seats.slice(0, 2), SPECTATOR_SPOTS).error, /chair/);
+});
+
+test('Who Am I starts at 5 minutes and the host can change it', () => {
+  const game = createParty({ now: () => 5000 });
+  const host = person('h', 'Host', 0, 0);
+  assert.equal(game.view({ ...host, host: true }, [host]).guessMinutes, 5);
+  assert.equal(game.setRoundMinutes(false, 8).ok, false);
+  assert.match(game.setRoundMinutes(true, 0).error, /1 and 30/);
+  assert.equal(game.startGuess(true, 8).ok, true);
+  let view = game.view({ ...host, host: true }, [host]);
+  assert.equal(view.guess.minutes, 8);
+  assert.equal(view.guess.endsAt, 5000 + 8 * 60 * 1000);
+  assert.equal(game.setRoundMinutes(true, 3).ok, true);
+  view = game.view({ ...host, host: true }, [host]);
+  assert.equal(view.guess.endsAt, 5000 + 3 * 60 * 1000);
+  assert.equal(view.guessMinutes, 3);
 });
 
 test('the parcel grants one double vote and a present can only be found once', () => {

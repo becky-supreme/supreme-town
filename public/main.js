@@ -1,5 +1,5 @@
 import { W, H, DESKS, zoneOf, isShared, hearRadius, spatiallyNear, staticObjects, robot, areaAt, RIDES, CHAIRS, DANCE, onDanceFloor, DECOR_AREAS, decorAreaAt } from './world.js';
-import { insideMap, wearingCloak, atRoundTable, inDungeon } from './traitors-map.js';
+import { insideMap, wearingCloak, atRoundTable, inDungeon, PILLARS } from './traitors-map.js';
 import { createPartyUI } from './traitors-ui.js';
 import * as sound from './sound.js';
 import { createRecorder, canRecord } from './recorder.js';
@@ -137,6 +137,21 @@ async function toggleRecording() {
   else toast("Couldn't start recording in this browser.");
 }
 $('btnRec').onclick = toggleRecording;
+$('btnGallery').onclick = () => {
+  const on = document.body.classList.toggle('gallery');
+  $('btnGallery').textContent = on ? 'Close gallery' : 'Gallery';
+  $('btnGallery').classList.toggle('on', on);
+  if (!on) document.querySelectorAll('#videos .tile.spot').forEach((t) => t.classList.remove('spot'));
+};
+$('videos').addEventListener('click', (e) => {
+  if (!document.body.classList.contains('gallery')) return;
+  const tile = e.target.closest('.tile');
+  if (!tile) return;
+  e.stopPropagation();
+  const chosen = tile.classList.contains('spot');
+  document.querySelectorAll('#videos .tile.spot').forEach((t) => t.classList.remove('spot'));
+  if (!chosen) tile.classList.add('spot');
+});
 addEventListener('beforeunload', (e) => { if (recorder.active()) { e.preventDefault(); e.returnValue = ''; } });
 
 // Tell people when someone they're talking to is recording.
@@ -187,7 +202,11 @@ function applyParty(view) {
     const role = view.banished.role === 'traitor' ? 'a Traitor' : view.banished.role === 'faithful' ? 'a Faithful' : 'not assigned a role';
     toast(`${view.banished.name} was ${role}.`);
   }
-  if (!prev.guess && view.guess) toast('Guess Who has started. You have 10 minutes.');
+  if (view.notice && view.notice.at !== prev.notice?.at) toast(view.notice.text);
+  if (!prev.guess && view.guess) {
+    const mins = view.guess.minutes || 5;
+    toast(`Who Am I has started. You have ${mins} ${mins === 1 ? 'minute' : 'minutes'}.`);
+  }
 }
 
 // If the connection drops (for example while a new version of the town goes live),
@@ -268,7 +287,13 @@ function connect(profile) {
       // the server didn't accept where we said we were, or the stairs moved us
       if (me) {
         me.x = m.x; me.y = m.y; me.path = [];
-        if (m.portal) { cam.x = m.x; cam.y = m.y; if (me.ride) { me.ride = null; sendState(); } }
+        if (m.f) me.f = m.f;
+        if (m.portal || m.summon) {
+          cam.x = m.x; cam.y = m.y;
+          if (me.follow) stopFollowing();
+          if (me.ride) { me.ride = null; sendState(); }
+          me.dance = false;
+        }
       }
     } else if (m.t === 'traitors') {
       applyParty(m.view);
@@ -292,7 +317,8 @@ function connect(profile) {
         toast(`${m.name}: ${m.text.length > 80 ? m.text.slice(0, 80) + '…' : m.text}`, [{ label: 'Reply', go: true, run: () => openDm(m.from) }], 12000);
       }
     } else if (m.t === 'confetti') {
-      showConfetti({ fromId: m.from, toId: m.to, fromName: m.name, toName: m.toName });
+      const from = players.get(m.from);
+      showConfetti({ fromId: m.from, toId: m.to, fromName: m.name, toName: m.toName, festive: !!(from && wearingCloak(from.x, from.y)) });
       sound.play('confetti');
     } else if (m.t === 'emote') {
       const p = players.get(m.id);
@@ -1415,6 +1441,7 @@ function interact(o) {
   if (o.kind === 'cupboard') { sound.play('blip'); return send({ t: 'traitors', op: 'find', id: o.presentId }); }
   if (o.kind === 'decoy') { sound.play('blip'); return toast('It is empty. Just a box and a note: the Traitors send their regards.'); }
   if (o.kind === 'host-panel') { sound.play('blip'); return party.pressPanel(); }
+  if (o.kind === 'pillar') { sound.play('blip'); return send({ t: 'traitors', op: 'guess-me' }); }
   if (o.kind === 'pickup') { me.item = o.item; me.itemUntil = Date.now() + 10 * 60000; sound.play(['beer', 'cocktail', 'soda'].includes(o.item) ? 'drink' : 'pickup'); }
   if (o.kind === 'vehicle') { me.ride = o.ride; me.dance = false; closePanel(); sound.play('hop'); if (o.ride === 'kart') sound.play('engine'); }
   applyMedia();
@@ -1428,7 +1455,12 @@ function hintFor(o) {
     return who ? `Found by ${esc(who)}` : '<kbd>E</kbd>Open the cupboard';
   }
   if (o.kind === 'decoy') return '<kbd>E</kbd>Open the present';
-  if (o.kind === 'host-panel') return '<kbd>E</kbd> or <kbd>X</kbd> Start Guess Who';
+  if (o.kind === 'host-panel') return partyView?.host ? '<kbd>E</kbd> or <kbd>X</kbd> Start Guess Who' : 'Guess Who lectern';
+  if (o.kind === 'pillar') {
+    if (partyView?.guess?.youAreGuesser === o.group) return 'You are the guesser. The name stays hidden from you.';
+    if (partyView?.pillar?.group === o.group) return partyView.pillar.name;
+    return '<kbd>E</kbd>Be the guesser';
+  }
   return `<kbd>E</kbd>${esc(o.label)}`;
 }
 
@@ -1621,7 +1653,7 @@ function update(dt, now) {
   }
   if (pending && !me.path.length) { const o = pending; pending = null; if (isBeside(o, i, j)) interact(o); }
   const hint = $('hint');
-  const confettiHint = '<kbd>Q</kbd>Throw confetti';
+  const confettiHint = wearingCloak(me.x, me.y) ? '<kbd>Q</kbd>Throw Christmas trees 🎄' : '<kbd>Q</kbd>Throw confetti';
   if (near && !panel && !me.path.length) { hint.innerHTML = hintFor(near) + (me.ride ? ' &nbsp;·&nbsp; <kbd>X</kbd>Hop off' : ''); hint.style.display = 'block'; }
   else if (me.ride && !panel) { hint.innerHTML = `<kbd>X</kbd>Hop off the ${RIDES[me.ride].name}`; hint.style.display = 'block'; }
   else if (onDanceFloor(me.x, me.y) && !panel && !me.dance && !me.path.length) { hint.innerHTML = `<kbd>V</kbd>Dance &nbsp;·&nbsp; ${confettiHint}`; hint.style.display = 'block'; }
@@ -1678,11 +1710,11 @@ function personPoint(id) {
   const sitting = chairOf(p);
   return scene.screenOf(sitting ? sitting.x + 0.5 : p.x, sitting ? sitting.y + 0.5 : p.y, 1.45);
 }
-function showConfetti({ fromId, toId, fromName, toName }) {
+function showConfetti({ fromId, toId, fromName, toName, festive = false }) {
   const seed = (Date.now() ^ ((confettiThrows.length + 1) * 997)) >>> 0;
   confettiThrows.push({
-    burst: createBurst({ seed, aimed: !!toId }),
-    fromId, toId, fromName, toName,
+    burst: createBurst({ seed, aimed: !!toId, festive }),
+    fromId, toId, fromName, toName, festive,
     started: performance.now(),
   });
   if (confettiThrows.length > 12) confettiThrows.shift();
@@ -1692,8 +1724,9 @@ function throwConfetti() {
   const now = performance.now();
   if (!allowThrow(lastConfetti, now)) return;
   const target = pickConfettiTarget(me, players.values(), spatiallyNear);
+  const festive = wearingCloak(me.x, me.y);
   lastConfetti = now;
-  showConfetti({ fromId: me.id, toId: target?.id || null, fromName: me.name, toName: target?.name || null });
+  showConfetti({ fromId: me.id, toId: target?.id || null, fromName: me.name, toName: target?.name || null, festive });
   send({ t: 'confetti', to: target?.id || null });
   sound.play('confetti');
 }
@@ -1715,12 +1748,23 @@ function drawConfetti(now) {
       ctx.rotate(bit.spin);
       ctx.globalAlpha = bit.alpha;
       ctx.fillStyle = bit.color;
-      ctx.fillRect(-bit.w / 2, -bit.h / 2, bit.w, bit.h);
+      if (bit.shape === 'tree') {
+        ctx.beginPath();
+        ctx.moveTo(0, -bit.h); ctx.lineTo(bit.w * 0.7, bit.h * 0.15); ctx.lineTo(-bit.w * 0.7, bit.h * 0.15); ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(0, -bit.h * 0.35); ctx.lineTo(bit.w, bit.h * 0.55); ctx.lineTo(-bit.w, bit.h * 0.55); ctx.fill();
+        ctx.fillRect(-bit.w * 0.16, bit.h * 0.55, bit.w * 0.32, bit.h * 0.4);
+      } else if (bit.shape === 'flake') {
+        ctx.strokeStyle = bit.color; ctx.lineWidth = 1.4;
+        for (let a = 0; a < 3; a++) { ctx.beginPath(); ctx.moveTo(0, -bit.w); ctx.lineTo(0, bit.w); ctx.stroke(); ctx.rotate(Math.PI / 3); }
+      } else if (bit.shape === 'bauble') {
+        ctx.beginPath(); ctx.arc(0, 0, bit.w * 0.55, 0, Math.PI * 2); ctx.fill();
+      } else ctx.fillRect(-bit.w / 2, -bit.h / 2, bit.w, bit.h);
       ctx.restore();
     }
     if (elapsed < 2.2) {
       const labelAt = to?.visible ? to : from;
-      pill(confettiCaption(item.fromName, item.toId ? item.toName : null), labelAt.x, labelAt.y - 36, 'rgba(15,12,30,.88)');
+      pill(confettiCaption(item.fromName, item.toId ? item.toName : null, item.festive), labelAt.x, labelAt.y - 36, 'rgba(15,12,30,.88)');
     }
   }
 }
@@ -1744,7 +1788,7 @@ function drawLabels(now, distance) {
       pill(o.bot.name, s.x, s.y - 9, o.bot.color);
       pill(o.bot.title, s.x, s.y + 8, 'rgba(15,12,30,.8)', '#d9d4f5', '10px system-ui, sans-serif');
       if (o.bot.needsContext) bubble('Needs context', s.x, s.y - 24);
-    } else if (o.kind === 'pickup' || o.kind === 'vehicle' || o.kind === 'arcade' || o.kind === 'portal' || o.kind === 'host-panel' || o.kind === 'decoy') {
+    } else if (o.kind === 'pickup' || o.kind === 'vehicle' || o.kind === 'arcade' || o.kind === 'portal' || o.kind === 'host-panel' || o.kind === 'decoy' || o.kind === 'pillar') {
       if (Math.hypot(o.x + 0.5 - me.x, o.y + 0.5 - me.y) > 7) continue;
       const s = scene.screenOf(o.x + 0.5, o.y + 0.5, o.top + 0.5);
       if (s.visible) pill(o.label, s.x, s.y, 'rgba(15,12,30,.8)', '#fff', '10px system-ui, sans-serif');
@@ -1785,6 +1829,15 @@ function drawLabels(now, distance) {
     if (p.music && !p.meeting) { pill('♪ Music', s.x, s.y - up, '#8b5cf6'); up += 19; }
     if (p.bubble && p.bubble.until > now) bubble(p.bubble.text, s.x, s.y - up + 4);
     else if (p.emoteUntil && p.emoteUntil > now) bubble('👋', s.x, s.y - up + 4);
+  }
+  // The Guess Who name is drawn only for someone standing at the pillar who is
+  // not that room's guesser. The server never sends the words to the guesser.
+  if (partyView?.pillar) {
+    const spot = PILLARS.find((p) => p.group === partyView.pillar.group);
+    if (spot) {
+      const s = scene.screenOf(spot.x + 0.5, spot.y + 0.5, 1.85);
+      if (s.visible) pill(partyView.pillar.name, s.x, s.y, '#4a1018', '#f3e2a4', '700 18px system-ui, sans-serif');
+    }
   }
 }
 

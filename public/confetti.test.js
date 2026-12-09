@@ -42,6 +42,16 @@ test('throws are limited, and a far target becomes a burst around you', () => {
   assert.equal(confettiCaption('Ada', null), 'Ada threw confetti');
 });
 
+test('downstairs the throw is trees, snowflakes and baubles', () => {
+  const burst = createBurst({ seed: 3, festive: true, count: 30 });
+  const shapes = new Set(burst.bits.map((b) => b.shape));
+  assert.equal(shapes.has('tree'), true);
+  assert.equal(shapes.has('rect'), false);
+  assert.equal(placeBurst(burst, 0.2)[0].shape, burst.bits[0].shape);
+  assert.equal(confettiCaption('Ada', 'Bea', true), 'Ada threw Christmas trees at Bea');
+  assert.equal(confettiCaption('Ada', null, false), 'Ada threw confetti');
+});
+
 test('aimed confetti travels toward the target and then finishes', () => {
   const aimed = createBurst({ seed: 3, aimed: true, count: 8 });
   const start = placeBurst(aimed, 0);
