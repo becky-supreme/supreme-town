@@ -19,6 +19,8 @@ import { CLIENT_ID, DOMAIN, authRequired, secretIsTemporary, verifyGoogle, sessi
 import { createSlack, identityFor, presenceKey, readDeviceId, deviceSetCookie } from './slack.js';
 import { cleanSignal } from './signal-clean.js';
 import { createIceProvider } from './ice-servers.js';
+import { createParty, codeOk, emailIsHost, DEFAULT_FOREHEADS } from './public/traitors.js';
+import { PORTALS, isBesideTile, insideMap } from './public/traitors-map.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3210);
@@ -370,7 +372,10 @@ let onShutdown = () => {};
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { saveLastSeen(); onShutdown(); process.exit(0); });
 const MAX_SPEED = 14; // squares a second: a little over a go-kart
 function moveAllowed(p, x, y) {
-  if (!(x >= 0 && x < W && y >= 0 && y < H) || solidTiles.has(`${Math.floor(x)},${Math.floor(y)}`)) return false;
+  // The castle and the maze sit outside the town rectangle. insideMap is the
+  // same rule the browser walks by, so a tampered client still cannot cross the gap.
+  const i = Math.floor(x), j = Math.floor(y);
+  if (!insideMap(i, j) || solidTiles.has(`${i},${j}`)) return false;
   const now = Date.now();
   p.moveBudget = Math.min(4, (p.moveBudget ?? 4) + ((now - (p.moveAt || now)) / 1000) * MAX_SPEED);
   p.moveAt = now;
@@ -429,6 +434,32 @@ function broadcast(msg, exceptId) {
   const s = JSON.stringify(msg);
   for (const p of players.values()) if (p.id !== exceptId && p.ws.readyState === 1) p.ws.send(s);
 }
+function publishState(p, exceptId) {
+  broadcast({ t: 'state', id: p.id, status: p.status, muted: p.muted, camOff: p.camOff, micDown: p.micDown, hasCam: p.hasCam, item: p.item, ride: p.ride, screen: p.screen, dance: p.dance, rec: p.rec }, exceptId);
+}
+// The Christmas party. Roles are keyed by email when someone is signed in, so a
+// reconnect does not forget who the Traitors are. The host code never leaves the server.
+const HOST_CODE = process.env.TRAITORS_HOST_CODE || '';
+const HOST_EMAILS = (process.env.TRAITORS_HOSTS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+function foreheadNames() {
+  const raw = process.env.TRAITORS_FOREHEADS;
+  if (!raw) return DEFAULT_FOREHEADS;
+  const parts = raw.split('|').map((s) => s.trim()).filter(Boolean);
+  return [0, 1, 2].map((i) => parts[i] || DEFAULT_FOREHEADS[i]);
+}
+const partyKey = (p) => (p.email ? `e:${String(p.email).toLowerCase()}` : `i:${p.id}`);
+let pushParty = () => {};
+const party = createParty({ foreheads: foreheadNames(), onChange: () => pushParty() });
+function partyPeople() {
+  return [...players.values()].map((p) => ({ id: p.id, name: p.name, key: partyKey(p), x: p.x, y: p.y }));
+}
+function sendParty(p, people = partyPeople()) {
+  if (p.ws.readyState !== 1) return;
+  const self = people.find((q) => q.id === p.id);
+  if (!self) return;
+  p.ws.send(JSON.stringify({ t: 'traitors', view: party.view({ ...self, host: !!p.partyHost }, people) }));
+}
+pushParty = () => { const people = partyPeople(); for (const p of players.values()) sendParty(p, people); };
 const clean = (s, n) => String(s ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
 const hex = (s, fallback) => (/^#[0-9a-fA-F]{6}$/.test(s) ? s : fallback);
 const users = createUserStore(DATA);
@@ -761,11 +792,15 @@ wss.on('connection', (ws, req) => {
             x: sx + 0.5, y: sy + 0.5, f: 'y+', email,
             status: ['available', 'meeting', 'busy'].includes(m.status) ? m.status : 'available', muted: !!m.muted, camOff: !!m.camOff, micDown: !!m.micDown, hasCam: !!m.hasCam, item: ITEMS.includes(m.item) ? m.item : null, ride: Object.hasOwn(RIDES, m.ride) ? m.ride : null, screen: null, dance: false, rec: false, music: null, musicLabel: null, ws,
             slackIdentity: presenceKey(who, name),
+            partyHost: emailIsHost(email, HOST_EMAILS),
           };
           if (!alive || ws.readyState !== 1) { me = null; return; }
-          ws.send(JSON.stringify({ t: 'init', id: me.id, you: pub(me), players: [...players.values()].map(pub), desks, items: publicItems() }));
           players.set(me.id, me);
+          const people = partyPeople();
+          const self = people.find((q) => q.id === me.id);
+          ws.send(JSON.stringify({ t: 'init', id: me.id, you: pub(me), players: [...players.values()].map(pub), desks, items: publicItems(), traitors: party.view({ ...self, host: !!me.partyHost }, people) }));
           broadcast({ t: 'join', player: pub(me) }, me.id);
+          pushParty();
           trackSlackSocket(me.slackIdentity, ws);
           // The town is already open for them. Status and the channel post follow.
           void slack.arrived({ identity: me.slackIdentity, name: me.name, onDead: () => dropSlack(me.slackIdentity) })
@@ -801,7 +836,7 @@ wss.on('connection', (ws, req) => {
       me.screen = typeof m.screen === 'string' && m.screen ? m.screen.slice(0, 80) : null;
       me.dance = !!m.dance;
       me.rec = !!m.rec && me.status === 'available'; // recording a call (saved on their own computer)
-      broadcast({ t: 'state', id: me.id, status: me.status, muted: me.muted, camOff: me.camOff, micDown: me.micDown, hasCam: me.hasCam, item: me.item, ride: me.ride, screen: me.screen, dance: me.dance, rec: me.rec }, me.id);
+      publishState(me, me.id);
       if (me.status !== 'available') clearMusic(me, 'status');
     } else if (m.t === 'poke') {
       // Waving at someone, or inviting them over. Everyone sees a wave; only the
@@ -883,6 +918,39 @@ wss.on('connection', (ws, req) => {
       me.music = id;
       me.musicLabel = clean(m.label, 80);
       publishMusic(me);
+    } else if (m.t === 'traitors') {
+      const people = partyPeople();
+      const self = people.find((q) => q.id === me.id);
+      const reply = (result) => {
+        if (result?.changed) pushParty();
+        if (result && !result.ok) ws.send(JSON.stringify({ t: 'traitors-error', error: result.error }));
+      };
+      if (m.op === 'host') {
+        if (codeOk(typeof m.code === 'string' ? m.code : '', HOST_CODE)) { me.partyHost = true; pushParty(); }
+        else ws.send(JSON.stringify({ t: 'traitors-error', error: 'That code is not the host code.' }));
+      } else if (m.op === 'portal') {
+        const portal = PORTALS.find((p) => p.id === m.id);
+        const tileX = Math.floor(me.x), tileY = Math.floor(me.y);
+        if (!portal || !isBesideTile(portal, tileX, tileY)) return;
+        const [tx, ty] = portal.to;
+        if (!insideMap(tx, ty) || solidTiles.has(`${tx},${ty}`)) return;
+        me.x = tx + 0.5; me.y = ty + 0.5; me.moveBudget = 4; me.ride = null;
+        ws.send(JSON.stringify({ t: 'pos', x: me.x, y: me.y, portal: portal.id }));
+        broadcast({ t: 'move', id: me.id, x: me.x, y: me.y, f: me.f, jump: true }, me.id);
+        publishState(me, me.id);
+      } else if (m.op === 'roles') reply(party.setRoles(!!me.partyHost, m.roles, people));
+      else if (m.op === 'clues') reply(party.setClues(!!me.partyHost, m.clues));
+      else if (m.op === 'vote-open') reply(party.openVote(!!me.partyHost));
+      else if (m.op === 'vote') reply(party.castVote(self, m.target, people));
+      else if (m.op === 'vote-reveal') reply(party.revealVote(!!me.partyHost, m.pick, people));
+      else if (m.op === 'role-reveal') reply(party.revealRole(!!me.partyHost));
+      else if (m.op === 'parcel') reply(party.startParcel(!!me.partyHost, people));
+      else if (m.op === 'guess-start') reply(party.startGuess(!!me.partyHost, people));
+      else if (m.op === 'guess-mark') reply(party.markGuess(!!me.partyHost, m.group, people));
+      else if (m.op === 'guess-clear') reply(party.clearGuess(!!me.partyHost));
+      else if (m.op === 'clues-reset') reply(party.resetClues(!!me.partyHost));
+      else if (m.op === 'find') reply(party.findPresent(self, m.id));
+      else if (m.op === 'presents-reset') reply(party.resetPresents(!!me.partyHost));
     } else if (m.t === 'music-signal') {
       // A separate call from voice, so music can stay stereo and skip the mic processing.
       // Only relayed when one of the two is actually sharing, and only inside earshot.
@@ -900,9 +968,11 @@ wss.on('connection', (ws, req) => {
     const gone = me;
     me = null;
     leaveCabinets(gone.id);
+    party.noteLeave(gone.id);
     if (email) lastSeen.set(email, { x: gone.x, y: gone.y, at: Date.now() });
     players.delete(gone.id);
     broadcast({ t: 'leave', id: gone.id });
+    pushParty();
     slack.left({ identity: gone.slackIdentity, name: gone.name });
   });
 });
@@ -927,6 +997,9 @@ server.listen(PORT, () => {
   iceProvider.warm().catch(() => {});
   console.log(useOpenRouter() ? `AI features on through OpenRouter (${OPENROUTER_MODEL}).` : hasAI() ? `AI features on (${MODEL}).` : 'No AI key found: desks use the six designs and the bots are asleep. See README.md.');
   console.log(authRequired() ? `Sign-in on: any Google account. The sign-in screen suggests @${DOMAIN}.` : 'No GOOGLE_CLIENT_ID set: running without logins. Fine on your own computer, not for a shared link.');
+  console.log(HOST_CODE || HOST_EMAILS.length
+    ? `Traitors host is on${HOST_CODE ? ' (passcode set)' : ''}${HOST_EMAILS.length ? `, ${HOST_EMAILS.length} email host(s)` : ''}.`
+    : 'Traitors host is off. Set TRAITORS_HOST_CODE or TRAITORS_HOSTS so someone can run the Christmas party.');
   if (authRequired() && secretIsTemporary) console.log('Could not save a session secret to the data folder: everyone is signed out whenever the server restarts.');
   const slackNote = slack.warning();
   if (slackNote) console.warn(slackNote);
