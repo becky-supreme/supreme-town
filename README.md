@@ -89,6 +89,32 @@ A camera that only some people can see is repaired the same way. The picture is 
 
 A shared screen opens large for everyone else, in the space under the camera strip and above the bottom bar, fitted whole so nothing is cropped. Shrink puts it in a corner, Full screen uses the browser's own full screen (Esc leaves it), and Hide closes it on your screen only. The person sharing keeps a small preview with Stop sharing. That choice is remembered until a new share starts, which opens large again. When several people share, tabs switch between them and the newest one starts large. Clicks on the picture still reach the map, and the cameras, the bottom bar, and everyone's voice keep working. The screen is captured at up to 1920×1080 and 15 frames a second, with a higher send cap than the camera (about 2.5 Mbps) so the text stays readable. A crowd still scales that cap down, the same way the camera cap scales.
 
+## The Traitors Christmas party
+
+Account Management's Christmas meeting lives under the town. On Main Street, just past the bikes, a garlanded stair goes down to a candlelit castle. A hedge maze off the south edge of the lounge is part of the present hunt. The rest of the town is unchanged, including who can hear whom upstairs.
+
+Downstairs, everyone in the hall hears each other, the same way the meeting room works. The three Guess Who rooms are separate: a group only hears itself. Stepping back into the hall leaves that room. Coming back upstairs takes the cloak off.
+
+**Host.** Ordinary players cannot open a vote, assign roles, start the parcel or Guess Who, or hide the presents again. Set one of these on the server (Railway variables on the `supreme-town` service):
+
+```
+TRAITORS_HOST_CODE=a-long-passcode
+# Optional. Signed-in emails who are the host without typing the code.
+# TRAITORS_HOSTS=ada@supremeopti.com,blair@supremeopti.com
+# Optional. The three Guess Who forehead names, group 1 then 2 then 3.
+# TRAITORS_FOREHEADS=Britney Spears|Johnny Depp|Santa Claus
+```
+
+Leave the code unset and nobody can host, unless their email is on `TRAITORS_HOSTS`. In the town, the host opens **Party**, types the code, and presses **I'm the host**. It lasts until they leave. Everyone else can open Party to vote, see the present tally, and read clues their group has earned. A role card in the corner is only on that person's own screen.
+
+How the host runs the evening:
+
+1. **Roles.** In Party, set each person to Faithful or Traitor and press **Save roles**. They see only their own card. Traitors see the other Traitors. Nobody else does.
+2. **Round Table.** Twenty chairs around the table. People sit by standing on a chair. **Open vote**, they vote for someone at the table, then **Reveal vote**. A tie asks the host to pick. **Reveal Faithful or Traitor** shows the role that was saved for the banished person.
+3. **Pass the parcel.** With at least two people seated, **Start pass the parcel**. The present moves around the table and stops on someone at random. That person's next banishment vote counts as 2, and everyone can see **Double vote** over their head. It is used up when the vote is revealed.
+4. **Guess Who.** Three rooms are labelled Group 1, 2 and 3. Stand at the lectern just outside them and press **E** or **X** (or **Start Guess Who** in Party). One random person in each occupied room gets a name on their forehead — Britney Spears, Johnny Depp and Santa Claus, unless `TRAITORS_FOREHEADS` says otherwise. Everyone sees it except the person wearing it. A 10 minute clock shows for the whole town. Write up to three clues in Party (they are not filled in for you) and press **Save clues**. **Group N guessed right** gives that group the next clue, and stops at 3. **Clear the names** ends the round without taking the clues back.
+5. **Presents.** Seven plain cupboards are tucked around the town (a bookshelf gap, the lounge corner, the meeting room, the kitchen, by the globe, the edge of the kitchen street, and the far corner of the bar). Walk up and press **E**. The tally is on the Party button's screen and in the corner. The hedge maze, marked Present maze on the lounge floor, ends in a glowing present that is empty. **Hide the presents again** puts them all back.
+
 ## The arcade
 
 Two cabinets in The Afterworks run Lead Volley, a 1v1 paddle game. The first person plays the computer; a second person at the same cabinet makes it head to head. New games go in `public/arcade.js`.

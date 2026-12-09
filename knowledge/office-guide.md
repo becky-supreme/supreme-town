@@ -26,3 +26,4 @@
 - **Links in answers:** when a receptionist answers from a Notion page, it ends with an "Open in Notion" link you can click.
 - **Text chat:** type in the box at the bottom. Everyone in town sees it.
 - **Characters:** when you come in you choose an outfit (including costumes), a hairstyle and colours.
+- **Traitors Christmas party:** on Main Street, past the bikes, garlanded stairs go down to a candlelit castle. A cloak appears downstairs and comes off again upstairs; your colour stays on the trim and your name stays over your head. The hall hears everyone in it. Three Guess Who rooms only hear themselves. The host runs the Round Table vote, the parcel (a double vote for whoever it stops on), Guess Who and the present hunt from the Party button. The present maze is off the south side of the lounge and the present at the end of it is empty.

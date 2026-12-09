@@ -68,3 +68,11 @@ SLACK_CLIENT_SECRET=
 # C. Metered.ca. Domain is the host only, for example your-app.metered.live.
 # METERED_TURN_DOMAIN=
 # METERED_TURN_API_KEY=
+
+# Traitors Christmas party. Without a code and without TRAITORS_HOSTS, nobody
+# can run the votes, the parcel, Guess Who or the present hunt.
+# TRAITORS_HOST_CODE=
+# Optional. Signed-in emails, comma-separated, who are the host without the code.
+# TRAITORS_HOSTS=ada@supremeopti.com
+# Optional. Forehead names for Guess Who groups 1, 2 and 3, separated by |.
+# TRAITORS_FOREHEADS=Britney Spears|Johnny Depp|Santa Claus

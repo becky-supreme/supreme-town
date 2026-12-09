@@ -3,6 +3,7 @@
 // x runs down-right on screen, y runs down-left. The back walls are x = 0 and y = 0.
 import { B } from './presets.js';
 import { EXTRAS } from './extras.js';
+import { traitorsObjects, traitorsChairs, traitorsZone, areaName } from './traitors-map.js';
 
 export const W = 59;
 export const H = 44;
@@ -17,6 +18,10 @@ export const DESK_RADIUS = 1.8;
 export const ROOM = { x0: 40, y0: 0, x1: 45, y1: 8 }; // the meeting room
 export function zoneOf(x, y) {
   const i = Math.floor(x), j = Math.floor(y);
+  // The castle and its three Guess Who rooms are shared spaces of their own.
+  // Checked first so a far-away tile can never fall through into the town.
+  const party = traitorsZone(x, y);
+  if (party) return party;
   if (inside(ROOM, i, j)) return 'room';
   if (inside(LOUNGE, i, j)) return 'lounge';
   if (inside(BAR, i, j)) return 'bar';
@@ -98,6 +103,8 @@ export function decorAreaAt(x, y) {
 // A plain-English name for wherever someone is standing.
 export function areaAt(x, y) {
   const i = Math.floor(x), j = Math.floor(y);
+  const party = areaName(x, y);
+  if (party) return party;
   if (zoneOf(x, y) === 'room') return 'Meeting room (private)';
   if (inside(KITCHEN, i, j)) return 'Kitchen';
   if (inside(LUNCH, i, j)) return 'Non-working social lunch';
@@ -168,6 +175,8 @@ export const FLOOR_LABELS = [
   { text: 'DRINKS SOCIAL', x: 33.2, y: 41.9, size: 15, color: '#27e0ff', glow: true },
   { text: 'DANCE FLOOR', x: 48.4, y: 39.2, size: 15, color: '#ffd24a', glow: true },
   { text: 'ARCADE', x: 45.6, y: 31.2, size: 12, color: '#39ff9c', glow: true },
+  { text: 'THE TRAITORS', x: 12.1, y: 12.55, size: 16, color: '#6e1020' },
+  { text: 'PRESENT MAZE', x: 6.2, y: 42.35, size: 14, color: '#1e4a30' },
 ];
 // Signs on the back wall (the y = 0 wall), above the top-row teams.
 export const WALL_SIGNS = [
@@ -547,6 +556,9 @@ function buildObjects() {
 
   add('eplant1', 0, 9, 1, 1, bigPlant());
   add('eplant2', 0, 14, 1, 1, bigPlant());
+
+  for (const c of traitorsChairs()) chair(c.x, c.y, c.face, c.type, c.color);
+  for (const o of traitorsObjects()) add(o.id, o.x, o.y, o.w, o.d, o.boxes, o);
   return out;
 }
 const OBJECTS = buildObjects();

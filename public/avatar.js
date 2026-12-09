@@ -239,6 +239,40 @@ export function sanitiseCharacter(raw) {
   return { name: String(raw?.name || 'Custom').slice(0, 30), boxes };
 }
 
+// A hooded cloak for the castle. The face and a strip of shirt stay visible,
+// and the trim is the wearer's own colour so twenty cloaks are not one crowd.
+// Boxes stay off the front of the head: that is where the eyes are drawn.
+export function cloakBoxes(trim = '#8d1d2c') {
+  const cloth = '#161016';
+  const hood = '#100c10';
+  const out = [];
+  const B = (x, y, z, w, d, h, color, glow = false) => out.push({ x, y, z, w, d, h, color, glow });
+  B(-0.28, -0.28, 0.3, 0.56, 0.3, 0.78, cloth);
+  B(-0.32, -0.06, 0.32, 0.1, 0.26, 0.72, cloth);
+  B(0.22, -0.06, 0.32, 0.1, 0.26, 0.72, cloth);
+  B(-0.22, 0.02, 0.38, 0.06, 0.04, 0.64, trim);
+  B(0.16, 0.02, 0.38, 0.06, 0.04, 0.64, trim);
+  B(-0.32, -0.28, 0.28, 0.64, 0.38, 0.07, trim);
+  B(-0.22, -0.32, 0.98, 0.44, 0.18, 0.4, hood);
+  B(-0.2, -0.24, 1.32, 0.4, 0.3, 0.1, hood);
+  B(-0.26, -0.18, 1.0, 0.08, 0.24, 0.32, hood);
+  B(0.18, -0.18, 1.0, 0.08, 0.24, 0.32, hood);
+  B(-0.2, -0.04, 1.02, 0.06, 0.04, 0.28, trim);
+  B(0.14, -0.04, 1.02, 0.06, 0.04, 0.28, trim);
+  B(-0.16, -0.04, 1.28, 0.32, 0.04, 0.06, trim);
+  B(-0.04, 0.02, 0.9, 0.08, 0.04, 0.08, trim, true);
+  return out;
+}
+// The parcel, held in front. Small on purpose so it reads at a glance.
+export function parcelBoxes() {
+  return [
+    { x: 0.2, y: -0.02, z: 0.58, w: 0.22, d: 0.2, h: 0.18, color: '#6e1020' },
+    { x: 0.28, y: -0.05, z: 0.58, w: 0.06, d: 0.26, h: 0.18, color: '#c9a227', glow: true },
+    { x: 0.18, y: 0.04, z: 0.58, w: 0.26, d: 0.06, h: 0.18, color: '#c9a227', glow: true },
+    { x: 0.26, y: 0.02, z: 0.76, w: 0.12, d: 0.12, h: 0.1, color: '#c9a227', glow: true },
+  ];
+}
+
 // Keeps a saved character within the options that exist.
 export function cleanLook(l) {
   const hex = (s, fallback) => (/^#[0-9a-fA-F]{6}$/.test(s) ? s : fallback);

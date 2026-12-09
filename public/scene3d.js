@@ -12,7 +12,8 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { W, H, floorColor, FLOOR_LABELS, WALL_SIGNS, TEAMS, CHAIRS, chairBoxes, vehicleBoxes, RIDES, SIT, HEAR_RADIUS } from './world.js';
-import { avatarBoxes } from './avatar.js';
+import { avatarBoxes, cloakBoxes, parcelBoxes } from './avatar.js';
+import { inDungeon, PLAQUES, DUNGEON_FLOOR, MAZE_FLOOR, CORRIDOR_FLOOR, DECOY } from './traitors-map.js';
 import { drawPoster, POSTERS } from './decor.js';
 
 const WALL_H = 4.4;
@@ -157,6 +158,54 @@ export function createScene(glCanvas) {
     scene.add(edge);
   }
 
+  // The castle and the maze are not on the town floor. Each gets its own
+  // painted plane, so the office slab does not have to grow.
+  {
+    const patch = (rect, draw, y = 0) => {
+      const px = 16;
+      const c = document.createElement('canvas');
+      c.width = rect.w * px; c.height = rect.h * px;
+      draw(c.getContext('2d'), rect, px);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.magFilter = THREE.LinearFilter;
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(rect.w, rect.h), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.92, metalness: 0.05 }));
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.set(rect.x + rect.w / 2, y, rect.y + rect.h / 2);
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+    };
+    patch(DUNGEON_FLOOR, (g, rect, px) => {
+      for (let i = 0; i < rect.w; i++) for (let j = 0; j < rect.h; j++) {
+        const n = (i * 17 + j * 13) % 5;
+        g.fillStyle = ['#4a4448', '#433c40', '#524a46', '#3e3638', '#474044'][n];
+        g.fillRect(i * px, j * px, px, px);
+        g.fillStyle = 'rgba(0,0,0,0.28)';
+        g.fillRect(i * px, j * px + px - 1, px, 1);
+      }
+      g.font = '800 28px system-ui, sans-serif';
+      g.fillStyle = '#5c2430';
+      g.fillText('CHRISTMAS PARTY', 7.2 * px, 18.4 * px);
+      g.fillText('CHRISTMAS PARTY', 6.4 * px, 26.2 * px);
+    });
+    const paintGarden = (g, rect, px) => {
+      for (let i = 0; i < rect.w; i++) for (let j = 0; j < rect.h; j++) {
+        g.fillStyle = (i + j) % 2 ? '#d5ddd4' : '#c9d2c8';
+        g.fillRect(i * px, j * px, px, px);
+      }
+    };
+    patch(MAZE_FLOOR, (g, rect, px) => {
+      paintGarden(g, rect, px);
+      const dx = DECOY.x - rect.x, dy = DECOY.y - rect.y;
+      g.fillStyle = 'rgba(201, 162, 39, 0.45)';
+      g.fillRect(dx * px, dy * px, px, px);
+      g.font = '800 18px system-ui, sans-serif';
+      g.fillStyle = '#1e4a30';
+      g.fillText('THE MAZE', 0.4 * px, 1.15 * px);
+    });
+    patch(CORRIDOR_FLOOR, paintGarden);
+  }
+
   // ---------- walls, windows, signs and posters ----------
   function textTexture(text, color, size = 96, weight = 800) {
     const c = document.createElement('canvas');
@@ -237,6 +286,7 @@ export function createScene(glCanvas) {
     poster('funnel', 'B', 30.2, 2.9, 3.6, 2.4);
     poster('molecule', 'B', 4.4, 1.9, 3, 3);
   }
+  for (const p of PLAQUES) neon(p.text, p.color, 'free', p.x, p.z, p.h, p.y);
 
   // ---------- centrepieces ----------
   const spinners = [];
@@ -299,6 +349,32 @@ export function createScene(glCanvas) {
       g.position.set(cx, 0.6, cy);
       scene.add(g); spinners.push({ o: g, bob: 0.12 });
       neon('GROWTH', '#ff7a59', 'free', cx, 3.6, 0.3, cy);
+    } else if (d.decor === 'round-table') {
+      const wood = new THREE.MeshStandardMaterial({ color: '#3a2218', roughness: 0.55, metalness: 0.12, emissive: '#1a0c08', emissiveIntensity: 0.35 });
+      const top = new THREE.Mesh(new THREE.CylinderGeometry(2.15, 2.2, 0.16, 40), wood);
+      top.position.y = 0.78;
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.42, 0.7, 16), new THREE.MeshStandardMaterial({ color: '#241610', roughness: 0.7 }));
+      leg.position.y = 0.35;
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.045, 8, 48), new THREE.MeshBasicMaterial({ color: new THREE.Color('#c9a227').multiplyScalar(1.4), toneMapped: false }));
+      ring.rotation.x = Math.PI / 2; ring.position.y = 0.88;
+      const g = new THREE.Group();
+      g.add(leg, top, ring);
+      for (let n = 0; n < 6; n++) {
+        const a = n / 6 * Math.PI * 2;
+        const candle = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.22, 8), new THREE.MeshStandardMaterial({ color: '#e6d2a8', roughness: 0.6 }));
+        candle.position.set(Math.cos(a) * 0.7, 0.98, Math.sin(a) * 0.7);
+        const flame = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color('#ffb060').multiplyScalar(1.6), toneMapped: false }));
+        flame.position.set(Math.cos(a) * 0.7, 1.14, Math.sin(a) * 0.7);
+        g.add(candle, flame);
+      }
+      g.traverse((o) => { if (o.isMesh) { o.castShadow = !o.material.isMeshBasicMaterial; o.receiveShadow = true; } });
+      g.position.set(cx, 0, cy);
+      scene.add(g);
+      neon('ROUND TABLE', '#e7c56a', 'free', cx, 2.45, 0.32, cy);
+    } else if (d.decor === 'traitors-hatch') {
+      neon('THE TRAITORS', '#f2d48a', 'free', cx, 2.35, 0.36, cy);
+    } else if (d.decor === 'guess-panel') {
+      neon('GUESS WHO', '#e7c56a', 'free', cx, 2.05, 0.26, cy);
     }
   }
 
@@ -355,6 +431,8 @@ export function createScene(glCanvas) {
     const group = new THREE.Group();
     const lift = p.ride ? RIDES[p.ride].lift : 0;
     const boxes = avatarBoxes(p.look, 'y+', 0, p.item, chair ? SIT[chair.type] : null, true).map((b) => ({ ...b, z: b.z + lift }));
+    if (p.cloak) boxes.push(...cloakBoxes(p.look?.shirt || '#8d1d2c').map((b) => ({ ...b, z: b.z + lift })));
+    if (p.holdingParcel) boxes.push(...parcelBoxes().map((b) => ({ ...b, z: b.z + lift })));
     if (p.ride) boxes.push(...vehicleBoxes(p.ride, 'y'));
     // Boxes of the same colour are joined into one shape, so a person is a handful
     // of draw calls rather than dozens.
@@ -383,7 +461,7 @@ export function createScene(glCanvas) {
       seen.add(p.id);
       const chair = chairOf(p);
       const dancing = p.dance && !chair && !p.ride && !(p.step > 0);
-      const key = JSON.stringify([p.look, p.item, p.ride, chair?.type, p.meeting]);
+      const key = JSON.stringify([p.look, p.item, p.ride, chair?.type, p.meeting, p.cloak ? 1 : 0, p.holdingParcel ? 1 : 0]);
       let e = people.get(p.id);
       if (!e || e.key !== key) {
         if (e) dropPerson(e);
@@ -451,13 +529,31 @@ export function createScene(glCanvas) {
   return retro;
   };
   let lookName = 'modern';
+  let underground = false;
   function setLook(name) {
     lookName = name === '8bit' ? '8bit' : 'modern';
     const r = lookName === '8bit';
+    // Down in the castle the same scene just gets dim and close. The town's
+    // own lights come back as soon as the camera is upstairs again.
+    if (underground) {
+      // Dim and warm, but still light enough to see stone, cloaks and the table.
+      scene.background.set('#161018');
+      scene.fog.color.set('#161018');
+      scene.fog.near = 24; scene.fog.far = r ? 110 : 78;
+      hemi.intensity = 0.85;
+      hemi.color.set('#e6c8a4'); hemi.groundColor.set('#3a2824');
+      sun.intensity = 0.85; sun.color.set('#ffd0a0');
+      sun.castShadow = !r;
+      renderer.toneMappingExposure = 1.05;
+      glCanvas.style.imageRendering = r ? 'pixelated' : 'auto';
+      return;
+    }
     scene.background.set(r ? '#6dbb5e' : '#120f26'); // grass outside, instead of night sky
+    scene.fog.color.set(r ? '#6dbb5e' : '#120f26');
     scene.fog.near = r ? 1e5 : 70; scene.fog.far = r ? 1e6 : 190;
     hemi.intensity = r ? 2.3 : 1.15;
-    sun.intensity = r ? 1.5 : 2.2;
+    hemi.color.set('#cfd8ff'); hemi.groundColor.set('#3a2f55');
+    sun.intensity = r ? 1.5 : 2.2; sun.color.set('#fff1dc');
     sun.castShadow = !r;
     for (const l of glowLights) l.intensity = l.userData.power * (r ? 0.12 : 1);
     wallMatRef.color.set(r ? '#e6d2ac' : '#2a2d44');
@@ -480,6 +576,8 @@ export function createScene(glCanvas) {
 
   const look = new THREE.Vector3(), v = new THREE.Vector3();
   function render(target, distance, time) {
+    const under = inDungeon(target.x, target.y);
+    if (under !== underground) { underground = under; setLook(lookName); }
     if (lookName === '8bit') {
       const span = distance * 0.36; // how many tiles fit top to bottom
       const unit = span / (ch / PIXEL); // the size of one big pixel in the town

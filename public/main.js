@@ -1,4 +1,6 @@
 import { W, H, DESKS, zoneOf, isShared, hearRadius, spatiallyNear, staticObjects, robot, areaAt, RIDES, CHAIRS, DANCE, onDanceFloor, DECOR_AREAS, decorAreaAt } from './world.js';
+import { insideMap, wearingCloak, atRoundTable, inDungeon } from './traitors-map.js';
+import { createPartyUI } from './traitors-ui.js';
 import * as sound from './sound.js';
 import { createRecorder, canRecord } from './recorder.js';
 import { PRESETS, BANK } from './presets.js';
@@ -76,7 +78,7 @@ function rebuildObjects() {
   solid = new Set();
   for (const o of objects) for (let i = 0; i < o.w; i++) for (let j = 0; j < o.d; j++) solid.add(`${o.x + i},${o.y + j}`);
 }
-const walkable = (i, j) => i >= 0 && j >= 0 && i < W && j < H && !solid.has(`${i},${j}`);
+const walkable = (i, j) => insideMap(i, j) && !solid.has(`${i},${j}`);
 const tileOf = (p) => [Math.floor(p.x), Math.floor(p.y)];
 const isBeside = (o, i, j) => i >= o.x - 1 && i <= o.x + o.w && j >= o.y - 1 && j <= o.y + o.d;
 
@@ -155,7 +157,38 @@ function updateRecNotice() {
   el.textContent = parts.length ? `● ${parts.join(' · ')}` : '';
 }
 const arcade = createArcade({ send, myId: () => me?.id, sfx: (n) => sound.play(n) });
-window.__hq = { players, rtc, scene, arcade, findPath, get me() { return me; } }; // handy for debugging in the console
+let partyView = null;
+const party = createPartyUI({
+  send: (msg) => send(msg),
+  getMe: () => me,
+  getPlayers: () => players,
+  atTable: atRoundTable,
+});
+window.__hq = { players, rtc, scene, arcade, findPath, zoneOf, spatiallyNear, wearingCloak, get me() { return me; }, get party() { return partyView; } }; // handy for debugging in the console
+function applyParty(view) {
+  const prev = partyView;
+  partyView = view;
+  party.setView(view);
+  if (!prev || !view) return;
+  const before = new Set((prev.presents?.found || []).map((f) => f.id));
+  for (const f of view.presents?.found || []) {
+    if (before.has(f.id)) continue;
+    if (f.byId === me?.id) sound.play('pickup');
+    toast(`${f.byName} found a present (${view.presents.found.length}/${view.presents.total}).`);
+  }
+  if ((prev.presents?.found?.length || 0) > 0 && !(view.presents?.found?.length)) toast('The host hid the presents again.');
+  if (prev.parcel?.running && view.parcel && !view.parcel.running) {
+    const who = players.get(view.parcel.holderId)?.name || 'Someone';
+    toast(`${who} has the parcel. Their next vote counts as 2.`);
+  }
+  if (!prev.vote?.open && view.vote?.open) toast('Banishment vote is open. Sit at the Round Table to vote.');
+  if (prev.vote?.open && view.banished && view.banished.id !== prev.banished?.id) toast(`${view.banished.name} is banished.`);
+  if (!prev.banished?.shown && view.banished?.shown) {
+    const role = view.banished.role === 'traitor' ? 'a Traitor' : view.banished.role === 'faithful' ? 'a Faithful' : 'not assigned a role';
+    toast(`${view.banished.name} was ${role}.`);
+  }
+  if (!prev.guess && view.guess) toast('Guess Who has started. You have 10 minutes.');
+}
 
 // If the connection drops (for example while a new version of the town goes live),
 // quietly reconnect and carry on from the same spot, with the same status.
@@ -199,9 +232,11 @@ function connect(profile) {
       if (back && me.rec) sendState();
       if (back) { rtc.noteSocketUp(); music.noteSocketUp(); music.reannounce(); }
       music.update();
+      if (m.traitors) applyParty(m.traitors);
       if (!back) {
         cam.x = me.x; cam.y = me.y;
-        introStart = performance.now();
+        // Reappearing in the castle should not fly the camera across the gap.
+        introStart = inDungeon(me.x, me.y) ? null : performance.now();
         $('welcome').classList.add('show');
       } else {
         loadConfig(); // a new version may have new receptionists or settings
@@ -225,10 +260,20 @@ function connect(profile) {
       updateCount();
     } else if (m.t === 'move') {
       const p = players.get(m.id);
-      if (p) { p.tx = m.x; p.ty = m.y; p.f = m.f; }
+      if (p) {
+        if (m.jump) { p.x = m.x; p.y = m.y; }
+        p.tx = m.x; p.ty = m.y; p.f = m.f;
+      }
     } else if (m.t === 'pos') {
-      // the server didn't accept where we said we were: go back to where it has us
-      if (me) { me.x = m.x; me.y = m.y; me.path = []; }
+      // the server didn't accept where we said we were, or the stairs moved us
+      if (me) {
+        me.x = m.x; me.y = m.y; me.path = [];
+        if (m.portal) { cam.x = m.x; cam.y = m.y; if (me.ride) { me.ride = null; sendState(); } }
+      }
+    } else if (m.t === 'traitors') {
+      applyParty(m.view);
+    } else if (m.t === 'traitors-error') {
+      toast(m.error || 'That did not work.');
     } else if (m.t === 'look') {
       const p = players.get(m.id);
       if (p) { p.look = m.look; p.name = m.name; }
@@ -1302,11 +1347,12 @@ addEventListener('keydown', (e) => {
     toggleCallDebug();
     return;
   }
-  if (e.key === 'Escape') { arcade.close(); closePanel(); music.closePrompt(); document.activeElement?.blur(); return; }
+  if (e.key === 'Escape') { arcade.close(); closePanel(); party.close(); music.closePrompt(); document.activeElement?.blur(); return; }
   if (typing() || !me || arcade.isOpen()) return; // the arcade has the keyboard while you play
   if (e.key === 'Enter') { $('chatInput').focus(); e.preventDefault(); return; }
   if (e.key === 'e' || e.key === 'E') { if (near) interact(near); return; }
   if ((e.key === 'x' || e.key === 'X') && me.ride) { $('btnRide').click(); return; }
+  if ((e.key === 'x' || e.key === 'X') && near?.kind === 'host-panel') { party.pressPanel(); return; }
   if ((e.key === 'q' || e.key === 'Q') && !e.repeat) { throwConfetti(); return; }
   if (e.key === 'v' || e.key === 'V') { setDance(!me.dance); return; }
   if (e.key === 'g' || e.key === 'G') { showSquares = !showSquares; lastArea = ''; return; }
@@ -1365,6 +1411,10 @@ function interact(o) {
   if (o.kind === 'bot') return openBot(o.bot);
   if (o.kind === 'desk') return openDesk(o.id);
   if (o.kind === 'arcade') { sound.play('blip'); return arcade.open(o.id); }
+  if (o.kind === 'portal') { sound.play('hop'); if (me.ride) me.ride = null; return send({ t: 'traitors', op: 'portal', id: o.portal }); }
+  if (o.kind === 'cupboard') { sound.play('blip'); return send({ t: 'traitors', op: 'find', id: o.presentId }); }
+  if (o.kind === 'decoy') { sound.play('blip'); return toast('It is empty. Just a box and a note: the Traitors send their regards.'); }
+  if (o.kind === 'host-panel') { sound.play('blip'); return party.pressPanel(); }
   if (o.kind === 'pickup') { me.item = o.item; me.itemUntil = Date.now() + 10 * 60000; sound.play(['beer', 'cocktail', 'soda'].includes(o.item) ? 'drink' : 'pickup'); }
   if (o.kind === 'vehicle') { me.ride = o.ride; me.dance = false; closePanel(); sound.play('hop'); if (o.ride === 'kart') sound.play('engine'); }
   applyMedia();
@@ -1373,6 +1423,12 @@ function interact(o) {
 function hintFor(o) {
   if (o.kind === 'bot') return `<kbd>E</kbd>Talk to ${esc(o.bot.name)}`;
   if (o.kind === 'desk') return "<kbd>E</kbd>Change this desk's look";
+  if (o.kind === 'cupboard') {
+    const who = party.foundName(o.presentId);
+    return who ? `Found by ${esc(who)}` : '<kbd>E</kbd>Open the cupboard';
+  }
+  if (o.kind === 'decoy') return '<kbd>E</kbd>Open the present';
+  if (o.kind === 'host-panel') return '<kbd>E</kbd> or <kbd>X</kbd> Start Guess Who';
   return `<kbd>E</kbd>${esc(o.label)}`;
 }
 
@@ -1688,7 +1744,7 @@ function drawLabels(now, distance) {
       pill(o.bot.name, s.x, s.y - 9, o.bot.color);
       pill(o.bot.title, s.x, s.y + 8, 'rgba(15,12,30,.8)', '#d9d4f5', '10px system-ui, sans-serif');
       if (o.bot.needsContext) bubble('Needs context', s.x, s.y - 24);
-    } else if (o.kind === 'pickup' || o.kind === 'vehicle' || o.kind === 'arcade') {
+    } else if (o.kind === 'pickup' || o.kind === 'vehicle' || o.kind === 'arcade' || o.kind === 'portal' || o.kind === 'host-panel' || o.kind === 'decoy') {
       if (Math.hypot(o.x + 0.5 - me.x, o.y + 0.5 - me.y) > 7) continue;
       const s = scene.screenOf(o.x + 0.5, o.y + 0.5, o.top + 0.5);
       if (s.visible) pill(o.label, s.x, s.y, 'rgba(15,12,30,.8)', '#fff', '10px system-ui, sans-serif');
@@ -1716,6 +1772,14 @@ function drawLabels(now, distance) {
     pill(`${tag}${micNote}`, s.x, s.y, p === me ? '#8b5cf6' : 'rgba(15,12,30,.82)');
     // signs stack upwards over the name: status, then recording, then any speech bubble
     let up = 19;
+    // The forehead name is for everyone except the person wearing it.
+    const forehead = partyView?.guess?.foreheads?.find((f) => f.id === p.id);
+    if (forehead && p !== me) { pill(forehead.name, s.x, s.y - up, '#4a1018', '#f3e2a4', '700 13px system-ui, sans-serif'); up += 20; }
+    if (partyView?.doubleId && p.id === partyView.doubleId) { pill('Double vote', s.x, s.y - up, '#c9a227', '#1a1208', '700 11px system-ui, sans-serif'); up += 19; }
+    if (partyView?.banished?.id === p.id) {
+      const word = partyView.banished.shown ? (partyView.banished.role === 'traitor' ? 'Traitor' : partyView.banished.role === 'faithful' ? 'Faithful' : 'Banished') : 'Banished';
+      pill(word, s.x, s.y - up, '#6e1020'); up += 19;
+    }
     if (p.meeting && !atDesk.has(p)) { pill(STATUS[p.status].label, s.x, s.y - up, STATUS[p.status].color); up += 19; }
     if (p.rec) { pill('● Recording', s.x, s.y - up, '#ef4d5a', '#fff', '700 11px system-ui, sans-serif'); up += 19; }
     if (p.music && !p.meeting) { pill('♪ Music', s.x, s.y - up, '#8b5cf6'); up += 19; }
@@ -1738,6 +1802,10 @@ function draw(now, dt) {
     distance = 105 + (distance - 105) * ease;
     tx = W / 2 + (cam.x - W / 2) * ease; ty = H / 2 + (cam.y - H / 2) * ease;
     if (k >= 1) introStart = null;
+  }
+  for (const p of players.values()) {
+    p.cloak = wearingCloak(p.x, p.y);
+    p.holdingParcel = !!(partyView?.parcel && partyView.parcel.holderId === p.id);
   }
   scene.syncPeople(players.values(), chairOf, dt, t);
   if (hoverObject && !objects.includes(hoverObject)) hoverObject = null;

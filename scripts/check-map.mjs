@@ -2,7 +2,8 @@
 // nothing off the edge, and every seat, bot and ride can be walked to.
 // Run with: npm run check
 import fs from 'node:fs';
-import { staticObjects, CHAIRS, DESKS, SPAWNS, W, H } from '../public/world.js';
+import { staticObjects, CHAIRS, DESKS, SPAWNS } from '../public/world.js';
+import { insideMap, PORTALS, isBesideTile } from '../public/traitors-map.js';
 
 const bots = JSON.parse(fs.readFileSync(new URL('../config/bots.json', import.meta.url), 'utf8'));
 const owner = new Map();
@@ -10,7 +11,7 @@ const problems = [];
 const claim = (name, x, y, w, d) => {
   for (let i = 0; i < w; i++) for (let j = 0; j < d; j++) {
     const k = `${x + i},${y + j}`;
-    if (x + i < 0 || y + j < 0 || x + i >= W || y + j >= H) problems.push(`${name} is off the edge of the map at square ${k}`);
+    if (!insideMap(x + i, y + j)) problems.push(`${name} is off the edge of the map at square ${k}`);
     else if (owner.has(k)) problems.push(`${name} is on top of ${owner.get(k)} at square ${k}`);
     owner.set(k, name);
   }
@@ -27,7 +28,7 @@ for (const c of CHAIRS) {
 }
 for (const [x, y] of SPAWNS) if (owner.has(`${x},${y}`)) problems.push(`the arrival point at square ${x},${y} is blocked by ${owner.get(`${x},${y}`)}`);
 
-const free = (x, y) => x >= 0 && y >= 0 && x < W && y < H && !owner.has(`${x},${y}`);
+const free = (x, y) => insideMap(x, y) && !owner.has(`${x},${y}`);
 const reach = new Set([SPAWNS[0].join(',')]);
 const queue = [SPAWNS[0]];
 for (let n = 0; n < queue.length; n++) {
@@ -35,6 +36,13 @@ for (let n = 0; n < queue.length; n++) {
   for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
     const k = `${x + dx},${y + dy}`;
     if (free(x + dx, y + dy) && !reach.has(k)) { reach.add(k); queue.push([x + dx, y + dy]); }
+  }
+  // The castle stairs are a portal. Standing beside one reaches the other end.
+  for (const portal of PORTALS) {
+    if (!isBesideTile(portal, x, y)) continue;
+    const [tx, ty] = portal.to;
+    const k = `${tx},${ty}`;
+    if (free(tx, ty) && !reach.has(k)) { reach.add(k); queue.push([tx, ty]); }
   }
 }
 for (const c of CHAIRS) if (!reach.has(`${c.x},${c.y}`)) problems.push(`nobody can walk to the seat at square ${c.x},${c.y}`);
