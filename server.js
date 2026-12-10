@@ -984,9 +984,12 @@ wss.on('connection', (ws, req) => {
         }
         reply(result);
       }
-      else if (m.op === 'guess-me') reply(party.claimGuesser(self));
-      else if (m.op === 'guess-set') reply(party.setGuesser(!!me.partyHost, m.id, people));
-      else if (m.op === 'names') reply(party.setNames(!!me.partyHost, m.names, self));
+      else if (m.op === 'peek') {
+        const result = party.peek(self);
+        if (!result?.ok) ws.send(JSON.stringify({ t: 'traitors-error', error: result?.error || 'Walk up to a pillar.' }));
+        else ws.send(JSON.stringify({ t: 'traitors-peek', peek: result.peek }));
+      }
+      else if (m.op === 'names') reply(party.setNames(!!me.partyHost, m.names));
       else if (m.op === 'reshuffle') reply(party.reshuffleNames(!!me.partyHost));
       else if (m.op === 'guess-mark') reply(party.markGuess(!!me.partyHost, m.group, people));
       else if (m.op === 'guess-clear') reply(party.clearGuess(!!me.partyHost));

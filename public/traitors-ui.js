@@ -166,8 +166,7 @@ export function createPartyUI({ send, getMe, getPlayers, atTable }) {
     } else if (view.awards?.length) {
       bits.push(`<p>${view.cluesFound} of ${view.clueLimit} clues have been given out.</p>`);
     }
-    if (view.guess?.youAreGuesser) bits.push(`<p>You are the guesser for group ${view.guess.youAreGuesser}. Your pillar will not show you the name.</p>`);
-    else if (view.guess) bits.push('<p>To be the guesser, walk up to your room\'s pillar and press E. Everyone else who stands there can read the name.</p>');
+    if (view.guess) bits.push('<p>Clue givers walk up to a pillar and press E. The name stays on their own screen. The guesser stays away from the pillar.</p>');
     if (view.vote?.open && !view.host) bits.push('<p>The ballot is beside the cameras. Click a name. Only the host sees how anyone voted.</p>');
     if (!view.host) {
       if (view.codeEnabled) bits.push('<p><button type="button" id="partyCodeShow">I have the host code</button></p><div id="partyCodeBox" hidden><input id="partyCode" type="password" maxlength="80" placeholder="Host code" autocomplete="off"><button type="button" class="primary" id="partyHost">Become the host</button></div>');
@@ -200,13 +199,12 @@ export function createPartyUI({ send, getMe, getPlayers, atTable }) {
         }
       }
       bits.push('<h3>Pass the parcel</h3><p>Whoever is holding it when it stops gets a double vote in the next banishment.</p><button type="button" class="primary" id="partyParcel">Start pass the parcel</button>');
-      bits.push('<h3>Who Am I</h3><p>Seven rooms. The clock starts at the length below (5 minutes unless you change it). Each room picks a guesser at its pillar. The name is on the pillar for everyone except that guesser. Each correct room earns the next clue, up to 7.</p>');
+      bits.push('<h3>Who Am I</h3><p>Seven rooms. The clock starts at the length below (5 minutes unless you change it). Each pillar shows a question mark. Anyone who presses E there sees that room\'s name on their own screen only. The guesser simply stays away. Each correct room earns the next clue, up to 7.</p>');
       bits.push(`<div class="row"><label for="partyMinutes">Minutes</label><input id="partyMinutes" class="minutes" type="number" min="1" max="30" value="${view.guessMinutes || 5}"><button type="button" id="partyGuessTime">Set time</button></div>`);
       if (view.foreheadNames) {
-        bits.push('<p>Edit the seven names, or reshuffle them. A blank box goes back to the default. If you are the guesser, your own room stays hidden and is left as it is.</p>');
+        bits.push('<p>Edit the seven names, or reshuffle them. A blank box goes back to the default.</p>');
         view.foreheadNames.forEach((name, i) => {
-          if (!name) bits.push(`<input data-name="${i}" maxlength="48" value="" placeholder="Room ${i + 1} hidden while you are the guesser" disabled>`);
-          else bits.push(`<input data-name="${i}" maxlength="48" value="${esc(name)}" placeholder="Room ${i + 1}">`);
+          bits.push(`<input data-name="${i}" maxlength="48" value="${esc(name || '')}" placeholder="Room ${i + 1}">`);
         });
         bits.push('<div class="row"><button type="button" id="partyNames">Save names</button><button type="button" id="partyShuffle">Reshuffle names</button></div>');
       }

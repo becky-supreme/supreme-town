@@ -525,7 +525,7 @@ for (const [n, [x, y]] of [[2, 14], [38, 14], [2, 30], [38, 30]].entries()) {
 add('traitors-down', 9, 10, 2, 2, hatch(), { kind: 'portal', portal: 'down', label: 'Go down to the Christmas party', decor: 'traitors-hatch' });
 add('traitors-up', OX + 19, OY + 33, 2, 1, stairBack(), { kind: 'portal', portal: 'up', label: 'Back up to town' });
 add('guess-panel', OX + 20, OY + 11, 1, 1, lectern(), { kind: 'host-panel', label: 'Start Guess Who', decor: 'guess-panel' });
-for (const r of ROOMS) add(`pillar-${r.group}`, OX + r.pillar[0], OY + r.pillar[1], 1, 1, namePillar(), { kind: 'pillar', group: r.group, label: `Room ${r.group} pillar` });
+for (const r of ROOMS) add(`pillar-${r.group}`, OX + r.pillar[0], OY + r.pillar[1], 1, 1, namePillar(), { kind: 'pillar', group: r.group, label: 'Clue givers: press E. Guesser: stay away!' });
 add('castle-fireplace', OX + 2, OY + 26, 2, 1, fireplace());
 add('armour-w', OX + 2, OY + 12, 1, 1, armour());
 add('armour-e', OX + 39, OY + 12, 1, 1, armour());

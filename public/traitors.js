@@ -110,7 +110,6 @@ export function createParty({
     clues: Array.from({ length: CLUE_LIMIT }, () => ''),
     awarded: [],
     found: {},
-    guessers: {}, // group -> { id, key, name }
     notice: null, // { text, at } shown once to everyone
     out: {}, // stable key -> { name, reason: 'banished' | 'murdered', shown, role }
   };
@@ -179,13 +178,7 @@ export function createParty({
     const yourClues = state.awarded
       .filter((a) => a.members.includes(self.key) || a.group === g)
       .map((a) => ({ group: a.group, text: a.text }));
-    const guesserGroup = Number(Object.entries(state.guessers).find(([, info]) => info.key === self.key)?.[0]) || 0;
     const beside = nearPillar(self.x, self.y);
-    // The guesser of a room never receives that room's name. Anyone else
-    // standing at the pillar does.
-    const pillar = state.guess && beside && beside !== guesserGroup
-      ? { group: beside, name: names[beside - 1] }
-      : null;
     return {
       host,
       role,
@@ -210,15 +203,12 @@ export function createParty({
         endsAt: state.guess.endsAt,
         minutes: state.guess.minutes,
         correct: { ...state.guess.correct },
-        youAreGuesser: guesserGroup || null,
       } : null,
-      pillar,
-      guessers: host ? Object.fromEntries(Object.entries(state.guessers).map(([group, info]) => [group, info.name])) : undefined,
+      atPillar: beside || null,
       awards: state.awarded.map((a) => ({ group: a.group })),
       yourClues: host ? state.awarded.map((a) => ({ group: a.group, text: a.text })) : yourClues,
       clueDrafts: host ? state.clues.slice() : undefined,
-      // Room names for the host, except the room they themselves are guessing.
-      foreheadNames: host ? names.map((name, i) => (guesserGroup === i + 1 ? null : name)) : undefined,
+      foreheadNames: host ? names.slice() : undefined,
       presents: {
         total: PRESENTS.length,
         found: PRESENTS.filter((p) => state.found[p.id]).map((p) => ({ id: p.id, byId: state.found[p.id].byId, byName: state.found[p.id].name })),
@@ -237,7 +227,6 @@ export function createParty({
         delete state.vote.ballots[id];
         for (const k of Object.keys(state.vote.ballots)) if (state.vote.ballots[k] === id) delete state.vote.ballots[k];
       }
-      for (const g of Object.keys(state.guessers)) if (state.guessers[g].id === id) delete state.guessers[g];
     },
     setRoles(host, assignments, people) {
       if (!host) return fail('Only the host can do that.');
@@ -256,11 +245,10 @@ export function createParty({
       state.clues = Array.from({ length: CLUE_LIMIT }, (_, i) => clean(next[i], 240));
       return ok();
     },
-    setNames(host, list, player) {
+    setNames(host, list) {
       if (!host) return fail('Only the host can do that.');
       const next = Array.isArray(list) ? list : [];
-      const mine = player ? Number(Object.entries(state.guessers).find(([, g]) => g.id === player.id)?.[0]) : 0;
-      names = DEFAULT_FOREHEADS.map((d, i) => (mine === i + 1 ? names[i] : (clean(next[i] || d, 48) || d)));
+      names = DEFAULT_FOREHEADS.map((d, i) => clean(next[i] || d, 48) || d);
       return ok();
     },
     reshuffleNames(host) {
@@ -395,22 +383,11 @@ export function createParty({
       state.notice = { text: 'The Round Table is called', at: ++noticeSeq };
       return ok({ moves });
     },
-    claimGuesser(player) {
-      if (!state.guess) return fail('The host has not started Guess Who yet.');
-      const g = guessGroup(player.x, player.y);
-      if (!g) return fail('Stand in a Guess Who room.');
-      if (nearPillar(player.x, player.y) !== g) return fail('Walk up to your room\'s pillar.');
-      state.guessers[g] = { id: player.id, key: player.key, name: player.name };
-      return ok();
-    },
-    setGuesser(host, id, people) {
-      if (!host) return fail('Only the host can do that.');
-      const person = people.find((p) => p.id === id);
-      if (!person) return fail('That person is not here.');
-      const g = guessGroup(person.x, person.y);
-      if (!g) return fail('They need to be standing in a Guess Who room.');
-      state.guessers[g] = { id: person.id, key: person.key, name: person.name };
-      return ok();
+    // The name is not part of the shared view. It goes back only to the person who asked.
+    peek(player) {
+      const g = nearPillar(player.x, player.y);
+      if (!g) return fail('Walk up to a pillar.');
+      return { ok: true, changed: false, peek: { group: g, name: names[g - 1] } };
     },
     markGuess(host, group, people) {
       if (!host) return fail('Only the host can do that.');
@@ -428,7 +405,6 @@ export function createParty({
     clearGuess(host) {
       if (!host) return fail('Only the host can do that.');
       state.guess = null;
-      state.guessers = {};
       return ok();
     },
     resetClues(host) {

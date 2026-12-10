@@ -152,19 +152,16 @@ test('roles, foreheads and clues stay private', () => {
   const guesser = { ...cam, x: pillar.x + 1.5, y: pillar.y + 0.5 };
   assert.equal(nearPillar(guesser.x, guesser.y), 1);
   assert.equal(guessGroup(guesser.x, guesser.y), 1);
-  assert.equal(game.claimGuesser(guesser).ok, true);
-  const hidden = game.view(guesser, people.map((p) => (p.id === 'cam' ? guesser : p)));
-  assert.equal(hidden.pillar, null);
-  assert.equal(hidden.guess.youAreGuesser, 1);
-  assert.equal(JSON.stringify(hidden).includes(DEFAULT_FOREHEADS[0]), false);
+  const atPillar = game.view(guesser, people.map((p) => (p.id === 'cam' ? guesser : p)));
+  assert.equal(atPillar.atPillar, 1);
+  assert.equal(JSON.stringify(atPillar).includes(DEFAULT_FOREHEADS[0]), false);
+  const peeked = game.peek(guesser);
+  assert.equal(peeked.peek.name, DEFAULT_FOREHEADS[0]);
+  assert.equal(game.view(guesser, people).peek, undefined);
   const bystander = { ...dee, x: PILLARS[0].x + 1.5, y: PILLARS[0].y + 0.5 };
-  const shownName = game.view(bystander, people);
-  assert.equal(shownName.pillar.name, DEFAULT_FOREHEADS[0]);
-  const ownRoom = game.view({ ...dee, x: PILLARS[1].x + 1.5, y: PILLARS[1].y + 0.5 }, people);
-  assert.equal(ownRoom.pillar.name, DEFAULT_FOREHEADS[1]);
-  const hostGuesser = game.view({ ...guesser, host: true }, people);
-  assert.equal(hostGuesser.foreheadNames[0], null);
-  assert.equal(hostGuesser.foreheadNames[1], DEFAULT_FOREHEADS[1]);
+  assert.equal(JSON.stringify(game.view(bystander, people)).includes(DEFAULT_FOREHEADS[0]), false);
+  assert.equal(game.peek(bystander).peek.name, DEFAULT_FOREHEADS[0]);
+  assert.equal(game.peek({ ...dee, x: PILLARS[1].x + 1.5, y: PILLARS[1].y + 0.5 }).peek.name, DEFAULT_FOREHEADS[1]);
 
   game.setClues(true, ['one', 'two', 'three']);
   assert.equal(game.markGuess(true, 1, people).ok, true);
@@ -220,6 +217,22 @@ test('roles, foreheads and clues stay private', () => {
   assert.equal(game.view(dee, people).out.find((p) => p.id === 'cam').reason, undefined);
 });
 
+test('anyone at a pillar can peek, and the name stays off everyone else\'s view', () => {
+  const game = createParty();
+  const pillar = PILLARS[0];
+  const ada = person('ada', 'Ada', pillar.x + 1.5, pillar.y + 0.5, 'ka');
+  const bo = person('bo', 'Bo', pillar.x + 0.5, pillar.y + 1.5, 'kb');
+  const cy = person('cy', 'Cy', 2.5, 12.5, 'kc');
+  const people = [ada, bo, cy];
+  assert.equal(game.peek(ada).peek.name, DEFAULT_FOREHEADS[0]);
+  assert.equal(game.peek(bo).peek.name, DEFAULT_FOREHEADS[0]);
+  assert.equal(JSON.stringify(game.view(ada, people)).includes(DEFAULT_FOREHEADS[0]), false);
+  assert.equal(JSON.stringify(game.view(bo, people)).includes(DEFAULT_FOREHEADS[0]), false);
+  assert.equal(JSON.stringify(game.view(cy, people)).includes(DEFAULT_FOREHEADS[0]), false);
+  assert.match(game.peek(cy).error, /pillar/);
+  assert.equal(game.peek(ada).peek.blocked, undefined);
+});
+
 test('Who Am I defaults to the seven names, and the host can edit or reshuffle them', () => {
   assert.deepEqual(DEFAULT_FOREHEADS, [
     'Britney Spears', 'Johnny Depp', 'Santa Claus', 'Taylor Swift',
@@ -241,16 +254,13 @@ test('Who Am I defaults to the seven names, and the host can edit or reshuffle t
 
   const quiet = createParty();
   const pillar = PILLARS[0];
-  const guessingHost = { id: 'h', name: 'Host', key: 'h', host: true, x: pillar.x + 1.5, y: pillar.y + 0.5 };
-  quiet.startGuess(true);
-  assert.equal(quiet.claimGuesser(guessingHost).ok, true);
-  assert.equal(quiet.setNames(true, ['Nope', 'Johnny Depp', 'Santa Claus', 'Taylor Swift', 'Kim Kardashian', 'Beyoncé', 'Dwayne "The Rock" Johnson'], guessingHost).ok, true);
-  const hidden = quiet.view(guessingHost, [guessingHost]);
-  assert.equal(hidden.foreheadNames[0], null);
-  assert.equal(JSON.stringify(hidden).includes('Britney Spears'), false);
-  assert.equal(JSON.stringify(hidden).includes('Nope'), false);
-  const other = quiet.view({ id: 'o', name: 'Other', key: 'o', host: true, x: PILLARS[1].x + 1.5, y: PILLARS[1].y + 0.5 }, [guessingHost]);
-  assert.equal(other.foreheadNames[0], 'Britney Spears');
+  const editor = { id: 'h', name: 'Host', key: 'h', host: true, x: pillar.x + 1.5, y: pillar.y + 0.5 };
+  assert.equal(quiet.setNames(true, ['Nope', 'Johnny Depp', 'Santa Claus', 'Taylor Swift', 'Kim Kardashian', 'Beyoncé', 'Dwayne "The Rock" Johnson']).ok, true);
+  const looking = quiet.view(editor, [editor]);
+  assert.equal(looking.foreheadNames[0], 'Nope');
+  assert.equal(JSON.stringify({ ...looking, foreheadNames: undefined }).includes('Nope'), false);
+  assert.equal(quiet.peek(editor).peek.name, 'Nope');
+  assert.equal(JSON.stringify(quiet.view({ id: 'o', name: 'Other', key: 'o', x: pillar.x + 0.5, y: pillar.y + 1.5 }, [host])).includes('Nope'), false);
 });
 
 test('summon seats people with a role and stands the banished player beside the table', () => {
