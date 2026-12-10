@@ -54,9 +54,30 @@ function roomWalls() {
   return walls;
 }
 export const HALL_SPOTS = [
-  { x: OX + 8, y: OY + 16 },
-  { x: OX + 32, y: OY + 18 },
+  { x: OX + 10, y: OY + 18 },
+  { x: OX + 28, y: OY + 18 },
 ];
+// Three hangouts. The rectangle is the room inside the fence. The gate is the
+// one gap, and standing in it counts as inside.
+const HANGOUTS = [
+  { id: 'traitors-sofas', name: 'Castle lounge', x0: 2, y0: 16, x1: 7, y1: 20, gate: [8, 18] },
+  { id: 'traitors-bar', name: 'Castle bar', x0: 33, y0: 16, x1: 39, y1: 20, gate: [32, 18] },
+  { id: 'traitors-lunch', name: 'Castle supper table', x0: 32, y0: 28, x1: 39, y1: 32, gate: [31, 30] },
+];
+function hangoutAt(i, j) {
+  for (const h of HANGOUTS) {
+    if ((i >= h.x0 && i <= h.x1 && j >= h.y0 && j <= h.y1) || (i === h.gate[0] && j === h.gate[1])) return h;
+  }
+  return null;
+}
+function fenceTiles(h) {
+  const tiles = [];
+  const gate = `${h.gate[0]},${h.gate[1]}`;
+  const add = (x, y) => { if (`${x},${y}` !== gate) tiles.push([x, y]); };
+  for (let x = h.x0 - 1; x <= h.x1 + 1; x++) { add(x, h.y0 - 1); add(x, h.y1 + 1); }
+  for (let y = h.y0; y <= h.y1; y++) { add(h.x0 - 1, y); add(h.x1 + 1, y); }
+  return tiles;
+}
 
 // Cupboards in the town. Plain on purpose: the hunt is to go looking.
 export const PRESENTS = [
@@ -223,6 +244,60 @@ function tree() {
     B(0.6, 0.58, 1.05, 0.1, 0.1, 0.1, '#6e1020', true),
     B(0.4, 0.4, 1.32, 0.2, 0.2, 0.14, '#c9a227', true),
   ];
+}
+function centrepieceTree() {
+  const boxes = [
+    B(1.25, 1.25, 0, 0.5, 0.5, 0.55, '#3a2418'),
+    B(0.15, 0.15, 0.45, 2.7, 2.7, 1.05, '#10281c'),
+    B(0.45, 0.45, 1.35, 2.1, 2.1, 0.95, '#163628'),
+    B(0.75, 0.75, 2.15, 1.5, 1.5, 0.85, '#1c4630'),
+    B(1.05, 1.05, 2.85, 0.9, 0.9, 0.7, '#245838'),
+    B(1.22, 1.22, 3.5, 0.56, 0.56, 0.16, '#c9a227', true),
+    B(1.38, 1.38, 3.64, 0.24, 0.24, 0.42, '#ffe28a', true),
+    B(0.15, 0.2, 0, 0.45, 0.4, 0.32, '#6e1020'),
+    B(2.35, 0.25, 0, 0.42, 0.38, 0.26, '#1a3a6e'),
+    B(0.25, 2.3, 0, 0.4, 0.38, 0.24, '#c9a227'),
+    B(2.2, 2.25, 0, 0.4, 0.4, 0.3, '#3a6b3a'),
+  ];
+  const lights = [[0.35, 0.5, 0.9, '#e23b3b'], [2.3, 0.55, 1.15, '#ffd24a'], [0.5, 2.2, 1.5, '#39c98a'], [2.15, 2.1, 1.85, '#e23b3b'], [1.15, 0.35, 2.2, '#ffd24a'], [1.7, 2.25, 2.55, '#fff4c2'], [0.85, 1.15, 3.15, '#e23b3b'], [1.9, 0.85, 3.05, '#39c98a']];
+  for (const [x, y, z, color] of lights) boxes.push(B(x, y, z, 0.16, 0.16, 0.16, color, true));
+  return boxes;
+}
+function picket() {
+  const boxes = [];
+  for (let i = 0; i < 3; i++) {
+    boxes.push(B(0.14 + i * 0.3, 0.38, 0, 0.1, 0.1, 0.7, '#efe6d6'));
+    boxes.push(B(0.11 + i * 0.3, 0.35, 0.64, 0.16, 0.16, 0.1, '#efe6d6'));
+  }
+  boxes.push(B(0.08, 0.4, 0.28, 0.84, 0.06, 0.07, '#6e1020'));
+  boxes.push(B(0.4, 0.38, 0.46, 0.14, 0.12, 0.1, '#1d4a32'));
+  return boxes;
+}
+function mulledStation() {
+  return [
+    B(0.08, 0.16, 0, 0.84, 0.68, 0.4, '#3a2420'),
+    B(0.2, 0.28, 0.4, 0.38, 0.36, 0.28, '#6a2a22'),
+    B(0.28, 0.36, 0.66, 0.22, 0.2, 0.18, '#ffb060', true),
+    B(0.64, 0.42, 0.4, 0.14, 0.14, 0.16, '#f4efe6'),
+    B(0.64, 0.42, 0.54, 0.14, 0.14, 0.05, '#7a1e2a'),
+    B(0.08, 0.1, 0.95, 0.12, 0.1, 0.1, '#e23b3b', true),
+    B(0.4, 0.08, 1.02, 0.12, 0.1, 0.1, '#ffd24a', true),
+    B(0.72, 0.1, 0.95, 0.12, 0.1, 0.1, '#39c98a', true),
+    B(0.42, 0.02, 0, 0.08, 0.08, 1.2, '#3a2418'),
+    B(0.08, 0, 1.12, 0.78, 0.06, 0.22, '#6e1020'),
+  ];
+}
+function tinselRug() {
+  const boxes = [B(0.08, 0.22, 0.02, 1.84, 0.56, 0.05, '#4a1020')];
+  const colors = ['#c9a227', '#e23b3b', '#39c98a', '#f4efe6', '#c9a227', '#e23b3b', '#39c98a'];
+  colors.forEach((color, i) => boxes.push(B(0.16 + i * 0.24, 0.38, 0.06, 0.14, 0.14, 0.1, color, true)));
+  return boxes;
+}
+function lightStrand(w) {
+  const boxes = [B(0, 0.4, 1.15, w, 0.06, 0.04, '#1d4a32')];
+  const colors = ['#e23b3b', '#ffd24a', '#39c98a', '#f4efe6'];
+  for (let x = 0.3; x < w - 0.2; x += 0.8) boxes.push(B(x, 0.36, 1.02, 0.12, 0.12, 0.12, colors[(x * 5 | 0) % colors.length], true));
+  return boxes;
 }
 function hatch() {
   return [
@@ -425,6 +500,9 @@ block(2, 16, 2, 1);
 block(5, 16, 2, 1);
 block(33, 16, 4, 1);
 block(33, 29, 2, 2);
+block(5, 23, 3, 3);
+block(12, 30, 1, 1);
+for (const h of HANGOUTS) for (const [x, y] of fenceTiles(h)) if (!blocked.has(`${OX + x},${OY + y}`)) block(x, y, 1, 1);
 
 const seats = ringSeats(blocked);
 for (const [x, y, face] of [[2, 18, 'y-'], [4, 18, 'y-'], [6, 18, 'y-'], [3, 19, 'y-'], [34, 18, 'y-'], [36, 18, 'y-'], [32, 29, 'x+'], [35, 29, 'x-'], [33, 28, 'y+'], [34, 31, 'y-']]) {
@@ -440,7 +518,7 @@ add('castle-west', OX, OY + 1, 1, DH - 2, sideWall(DH - 2, 'west'));
 add('castle-east', OX + DW - 1, OY + 1, 1, DH - 2, sideWall(DH - 2, 'east'));
 for (const w of roomWalls()) add(w.id, OX + w.x, OY + w.y, w.w, w.d, divider(w.w, w.d));
 add('round-table', OX + TABLE_X, OY + TABLE_Y, TABLE_W, TABLE_D, [], { decor: 'round-table' });
-add('castle-tree', OX + 3, OY + 30, 1, 1, tree());
+add('castle-tree', OX + 5, OY + 23, 3, 3, centrepieceTree());
 for (const [n, [x, y]] of [[2, 14], [38, 14], [2, 30], [38, 30]].entries()) {
   add(`castle-candle-${n}`, OX + x, OY + y, 1, 1, candle());
 }
@@ -460,6 +538,13 @@ add('hang-sofa-2', OX + 5, OY + 16, 2, 1, sofaDark());
 add('hang-lamp', OX + 7, OY + 17, 1, 1, chandelier());
 add('castle-bar', OX + 33, OY + 16, 4, 1, castleBar());
 add('supper-table', OX + 33, OY + 29, 2, 2, supperTable());
+for (const h of HANGOUTS) for (const [x, y] of fenceTiles(h)) {
+  if (objects.some((o) => x >= o.x - OX && x < o.x - OX + o.w && y >= o.y - OY && y < o.y - OY + o.d)) continue;
+  add(`fence-${h.id}-${x}-${y}`, OX + x, OY + y, 1, 1, picket());
+}
+add('mulled-wine', OX + 12, OY + 30, 1, 1, mulledStation(), { kind: 'pickup', item: 'wine', label: 'Grab a mulled wine' });
+add('tinsel-corner', OX + 15, OY + 30, 2, 1, tinselRug(), { kind: 'tinsel', label: 'Tinsel', passable: true });
+add('hall-lights', OX + 12, OY + 13, 16, 1, lightStrand(16), { passable: true });
 
 for (const p of PRESENTS) add(`present-${p.id}`, p.x, p.y, 1, 1, cupboard(), { kind: 'cupboard', presentId: p.id });
 
@@ -512,7 +597,7 @@ export const TABLE_RADIUS = 8;
 export function tableCenter() {
   return { x: OX + TABLE_CX, y: OY + TABLE_CY };
 }
-// Standing room just outside the gold circle, for someone who has been banished.
+// Standing room just outside the gold circle, for someone the host has marked out.
 // They can see the table. They are not on a chair, and they are not inside the circle.
 export const SPECTATOR_SPOTS = [
   { x: OX + 20, y: OY + 31, face: 'y-' },
@@ -524,11 +609,6 @@ export function inTableCircle(x, y) {
   const c = tableCenter();
   return Math.hypot(x - c.x, y - c.y) <= TABLE_RADIUS;
 }
-const HANGOUTS = [
-  { id: 'traitors-sofas', name: 'Castle lounge', x0: 2, y0: 16, x1: 7, y1: 20 },
-  { id: 'traitors-bar', name: 'Castle bar', x0: 33, y0: 16, x1: 39, y1: 20 },
-  { id: 'traitors-lunch', name: 'Castle supper table', x0: 32, y0: 28, x1: 39, y1: 32 },
-];
 export const HANGOUT_SPOTS = [
   { zone: 'traitors-sofas', x: OX + 4, y: OY + 18 },
   { zone: 'traitors-bar', x: OX + 35, y: OY + 18 },
@@ -552,9 +632,8 @@ export function traitorsZone(x, y) {
   if (g) return `traitors-g${g}`;
   if (inTableCircle(x, y)) return 'traitors-table';
   const i = Math.floor(x) - OX, j = Math.floor(y) - OY;
-  for (const h of HANGOUTS) {
-    if (i >= h.x0 && i <= h.x1 && j >= h.y0 && j <= h.y1) return h.id;
-  }
+  const hang = hangoutAt(i, j);
+  if (hang) return hang.id;
   return 'traitors';
 }
 export function wearingCloak(x, y) { return inDungeon(x, y); }
@@ -571,9 +650,8 @@ export function areaName(x, y) {
   if (g) return `Guess Who, group ${g}`;
   if (inTableCircle(x, y)) return 'Round Table';
   const i = Math.floor(x) - OX, j = Math.floor(y) - OY;
-  for (const h of HANGOUTS) {
-    if (inDungeon(x, y) && i >= h.x0 && i <= h.x1 && j >= h.y0 && j <= h.y1) return h.name;
-  }
+  const hang = inDungeon(x, y) ? hangoutAt(i, j) : null;
+  if (hang) return hang.name;
   if (inDungeon(x, y)) return "The Traitors' castle";
   if (inMazeTile(i, j)) return 'Present maze';
   if (inCorridorTile(i, j)) return 'Path to the present maze';
@@ -582,6 +660,7 @@ export function areaName(x, y) {
 
 export const PLAQUES = [
   ...ROOMS.map((r) => ({ text: `ROOM ${r.group}`, x: OX + r.x0 + 0.2, y: OY + 2.4, z: 2.15, h: 0.22, color: '#e6d0d0' })),
-  { text: 'CHRISTMAS PARTY', x: OX + 14.5, y: OY + 12.2, z: 2.55, h: 0.46, color: '#e7c56a' },
   { text: 'WHO AM I', x: OX + 16, y: OY + 10.2, z: 2.15, h: 0.32, color: '#e7c56a' },
+  { text: 'MULLED WINE', x: OX + 12.1, y: OY + 30.15, z: 1.35, h: 0.16, color: '#f3e2a4' },
+  { text: 'TINSEL', x: OX + 15.3, y: OY + 30.15, z: 0.55, h: 0.14, color: '#f3e2a4' },
 ];

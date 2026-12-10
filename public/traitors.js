@@ -35,6 +35,9 @@ const clean = (s, n) => String(s ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().
 function seated(people) {
   return people.filter((p) => atRoundTable(p.x, p.y));
 }
+function hasRole(state, p) {
+  return state.roles[p.key] === 'traitor' || state.roles[p.key] === 'faithful';
+}
 function clampRoundMs(ms) {
   const minutes = Math.round(Number(ms) / 60000);
   if (!Number.isFinite(minutes) || minutes < GUESS_MIN_MINUTES || minutes > GUESS_MAX_MINUTES) return 0;
@@ -88,7 +91,6 @@ export function createParty({
   const state = {
     roles: {}, // stable key -> 'traitor' | 'faithful'
     vote: null,
-    banished: null,
     doubleKey: null,
     parcel: null,
     guess: null,
@@ -97,6 +99,7 @@ export function createParty({
     found: {},
     guessers: {}, // group -> { id, key, name }
     notice: null, // { text, at } shown once to everyone
+    out: {}, // stable key -> { name, reason: 'banished' | 'murdered', shown, role }
   };
   let timer = null;
   const stopTimer = () => { if (timer) { clearTimer(timer); timer = null; } };
@@ -133,16 +136,32 @@ export function createParty({
     const fellow = role === 'traitor'
       ? people.filter((p) => p.key !== self.key && state.roles[p.key] === 'traitor').map((p) => ({ id: p.id, name: p.name }))
       : [];
-    const here = seated(people);
-    const vote = state.vote ? {
-      open: !!state.vote.open,
-      yourVote: state.vote.ballots[self.id] || null,
-      // Who has voted, never who they voted for, until the host reveals.
-      table: here.map((p) => ({ id: p.id, name: p.name, voted: !!state.vote.ballots[p.id] })),
-      tally: state.vote.open ? null : (state.vote.tally || []).map((row) => ({ ...row, name: nameOf(people, row.id) })),
-      tie: state.vote.tie || null,
-      doubleId: state.vote.doubleId || null,
-    } : null;
+    const live = people.filter((p) => hasRole(state, p) && !state.out[p.key]);
+    const myBallot = state.vote?.ballots[self.id] || null;
+    const stillIn = hasRole(state, self) && !state.out[self.key];
+    let vote = null;
+    if (state.vote) {
+      if (host) {
+        const scores = state.vote.tally || tallyVotes(state.vote.ballots, doubleId(people));
+        vote = {
+          open: !!state.vote.open,
+          yourVote: myBallot,
+          choices: live.map((p) => ({ id: p.id, name: p.name })),
+          ballots: Object.entries(state.vote.ballots).map(([voterId, targetId]) => ({
+            voterId, voterName: nameOf(people, voterId), targetId, targetName: nameOf(people, targetId),
+          })),
+          tally: scores.map((row) => ({ ...row, name: nameOf(people, row.id) })),
+          waiting: live.filter((p) => !state.vote.ballots[p.id]).map((p) => ({ id: p.id, name: p.name })),
+        };
+      } else {
+        vote = {
+          open: !!state.vote.open && stillIn,
+          locked: !!myBallot || (!state.vote.open && !!myBallot),
+          choices: state.vote.open && stillIn && !myBallot ? live.map((p) => ({ id: p.id, name: p.name })) : [],
+          yourVote: state.vote.open ? myBallot : null,
+        };
+      }
+    }
     const g = guessGroup(self.x, self.y);
     const yourClues = state.awarded
       .filter((a) => a.members.includes(self.key) || a.group === g)
@@ -161,12 +180,17 @@ export function createParty({
       roster: people.map((p) => ({ id: p.id, name: p.name })),
       roles: host ? Object.fromEntries(people.filter((p) => state.roles[p.key]).map((p) => [p.id, state.roles[p.key]])) : undefined,
       vote,
-      banished: state.banished ? {
-        id: state.banished.id,
-        name: state.banished.name,
-        role: state.banished.shown ? state.banished.role : null,
-        shown: !!state.banished.shown,
-      } : null,
+      voting: !!state.vote?.open,
+      out: people.filter((p) => state.out[p.key]).map((p) => {
+        const info = state.out[p.key];
+        return {
+          id: p.id,
+          name: p.name,
+          reason: host ? info.reason : undefined,
+          role: info.shown ? (info.role || null) : undefined,
+          shown: !!info.shown,
+        };
+      }),
       doubleId: doubleId(people),
       parcel: state.parcel ? { holderId: state.parcel.holderId, running: !!state.parcel.running } : null,
       guess: state.guess ? {
@@ -238,52 +262,55 @@ export function createParty({
       if (!host) return fail('Only the host can do that.');
       if (state.vote?.open) return fail('A vote is already open.');
       if (state.parcel?.running) return fail('Wait for the parcel to stop.');
-      state.vote = { open: true, ballots: {}, tally: null, tie: null, doubleId: null };
-      state.banished = null;
+      state.vote = { open: true, ballots: {}, tally: null };
       return ok();
     },
     castVote(player, targetId, people) {
       if (!state.vote?.open) return fail('No vote is open.');
-      const here = seated(people);
-      if (!here.some((p) => p.id === player.id)) return fail('Stand inside the Round Table circle to vote.');
-      if (!here.some((p) => p.id === targetId)) return fail('That person is not inside the circle.');
+      if (!hasRole(state, player)) return fail('You are not in this round.');
+      if (state.out[player.key]) return fail('You are out of this round.');
+      const live = people.filter((p) => hasRole(state, p) && !state.out[p.key]);
+      if (!live.some((p) => p.id === targetId)) return fail('That person is not on the ballot.');
       state.vote.ballots[player.id] = targetId;
       return ok();
     },
-    revealVote(host, pickId, people) {
+    revealVote(host, people) {
       if (!host) return fail('Only the host can do that.');
       if (!state.vote?.open) return fail('No vote is open.');
       const ballots = state.vote.ballots;
       if (!Object.keys(ballots).length) return fail('Nobody has voted yet.');
       const doubled = doubleId(people);
-      const rows = tallyVotes(ballots, doubled);
-      const top = rows.filter((r) => r.votes === rows[0].votes).map((r) => r.id);
-      if (top.length > 1 && !top.includes(pickId)) {
-        state.vote.tie = top;
-        return { ok: false, error: 'It is a tie. Choose who is banished.', changed: true, tie: top };
-      }
-      const id = top.length === 1 ? top[0] : pickId;
-      const person = people.find((p) => p.id === id);
       state.vote.open = false;
-      state.vote.tally = rows;
-      state.vote.tie = null;
+      state.vote.tally = tallyVotes(ballots, doubled);
       state.vote.doubleId = doubled && ballots[doubled] ? doubled : null;
-      state.banished = {
-        id,
-        name: person?.name || nameOf(people, id),
-        key: person?.key || null,
-        role: null,
-        shown: false,
-      };
       state.doubleKey = null;
       if (state.parcel && !state.parcel.running) state.parcel = null;
       return ok();
     },
-    revealRole(host) {
+    setOut(host, id, reason, people) {
       if (!host) return fail('Only the host can do that.');
-      if (!state.banished) return fail('Nobody has been banished yet.');
-      state.banished.role = (state.banished.key && state.roles[state.banished.key]) || null;
-      state.banished.shown = true;
+      const person = people.find((p) => p.id === id);
+      if (!person) return fail('That person is not here.');
+      state.out[person.key] = { name: person.name, reason: reason === 'murdered' ? 'murdered' : 'banished', shown: false, role: null };
+      if (state.vote?.open) {
+        delete state.vote.ballots[person.id];
+        for (const k of Object.keys(state.vote.ballots)) if (state.vote.ballots[k] === person.id) delete state.vote.ballots[k];
+      }
+      return ok();
+    },
+    restore(host, id, people) {
+      if (!host) return fail('Only the host can do that.');
+      const person = people.find((p) => p.id === id);
+      if (!person || !state.out[person.key]) return fail('They are not out.');
+      delete state.out[person.key];
+      return ok();
+    },
+    revealRole(host, id, people) {
+      if (!host) return fail('Only the host can do that.');
+      const person = people.find((p) => p.id === id) || people.find((p) => state.out[p.key]);
+      if (!person || !state.out[person.key]) return fail('Mark someone out first.');
+      state.out[person.key].role = state.roles[person.key] || null;
+      state.out[person.key].shown = true;
       return ok();
     },
     startParcel(host, people) {
@@ -325,16 +352,14 @@ export function createParty({
       };
       return ok();
     },
-    // Seats are free Round Table chairs. Spectators stand just outside the
-    // circle: close enough to watch, not close enough to sit or to vote.
-    // There is no separate murdered state; the latest banished player is the watcher.
+    // Seats are free Round Table chairs. Anyone the host has marked out stands
+    // just outside the circle, close enough to watch and not close enough to vote.
     summon(host, people, seats, spectators) {
       if (!host) return fail('Only the host can do that.');
-      const playing = people.filter((p) => state.roles[p.key] === 'traitor' || state.roles[p.key] === 'faithful');
+      const playing = people.filter((p) => hasRole(state, p));
       if (!playing.length) return fail('Give someone a Faithful or Traitor role first.');
-      const banishedKey = state.banished?.key || null;
-      const watchers = playing.filter((p) => banishedKey && p.key === banishedKey);
-      const sitters = playing.filter((p) => !watchers.includes(p));
+      const watchers = playing.filter((p) => state.out[p.key]);
+      const sitters = playing.filter((p) => !state.out[p.key]);
       const moving = new Set(playing.map((p) => p.id));
       const occupied = new Set(people.filter((p) => !moving.has(p.id)).map((p) => `${Math.floor(p.x)},${Math.floor(p.y)}`));
       const freeSeats = (seats || []).filter((s) => atRoundTable(s.x + 0.5, s.y + 0.5) && !occupied.has(`${s.x},${s.y}`));

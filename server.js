@@ -354,7 +354,7 @@ const solidTiles = new Set();
 function rebuildSolid() {
   solidTiles.clear();
   const things = [...staticObjects(), ...DESKS, ...readBotConfig().map((b) => ({ x: b.x, y: b.y, w: 1, d: 1 }))];
-  for (const o of things) for (let i = 0; i < o.w; i++) for (let j = 0; j < o.d; j++) solidTiles.add(`${o.x + i},${o.y + j}`);
+  for (const o of things) if (!o.passable) for (let i = 0; i < o.w; i++) for (let j = 0; j < o.d; j++) solidTiles.add(`${o.x + i},${o.y + j}`);
 }
 // Where each signed-in person last was, so a dropped connection carries on from there.
 // Kept in the data folder too, because a new version going live restarts the server.
@@ -412,7 +412,7 @@ function leaveCabinets(id) {
     tellCabinet(cab);
   }
 }
-const pub = (p) => ({ id: p.id, name: p.name, look: p.look, x: p.x, y: p.y, f: p.f, status: p.status, muted: p.muted, camOff: p.camOff, micDown: !!p.micDown, hasCam: !!p.hasCam, item: p.item, ride: p.ride, screen: p.screen, dance: p.dance, rec: !!p.rec, music: p.music || null, musicLabel: p.musicLabel || null });
+const pub = (p) => ({ id: p.id, name: p.name, look: p.look, x: p.x, y: p.y, f: p.f, status: p.status, muted: p.muted, camOff: p.camOff, micDown: !!p.micDown, hasCam: !!p.hasCam, item: p.item, tinsel: !!p.tinsel, ride: p.ride, screen: p.screen, dance: p.dance, rec: !!p.rec, music: p.music || null, musicLabel: p.musicLabel || null });
 // One person plays music in a shared room, or within earshot out in the open.
 // The stream id is the browser's own id (letters, numbers, dots and dashes).
 function musicStreamId(s) {
@@ -436,7 +436,7 @@ function broadcast(msg, exceptId) {
   for (const p of players.values()) if (p.id !== exceptId && p.ws.readyState === 1) p.ws.send(s);
 }
 function publishState(p, exceptId) {
-  broadcast({ t: 'state', id: p.id, status: p.status, muted: p.muted, camOff: p.camOff, micDown: p.micDown, hasCam: p.hasCam, item: p.item, ride: p.ride, screen: p.screen, dance: p.dance, rec: p.rec }, exceptId);
+  broadcast({ t: 'state', id: p.id, status: p.status, muted: p.muted, camOff: p.camOff, micDown: p.micDown, hasCam: p.hasCam, item: p.item, tinsel: !!p.tinsel, ride: p.ride, screen: p.screen, dance: p.dance, rec: p.rec }, exceptId);
 }
 // The Christmas party. Roles are keyed by email when someone is signed in, so a
 // reconnect does not forget who the Traitors are. The host code never leaves the server.
@@ -803,7 +803,7 @@ wss.on('connection', (ws, req) => {
             name,
             look: (email && users.get(email)?.look) || cleanLook(m.look),
             x: sx + 0.5, y: sy + 0.5, f: 'y+', email,
-            status: ['available', 'meeting', 'busy'].includes(m.status) ? m.status : 'available', muted: !!m.muted, camOff: !!m.camOff, micDown: !!m.micDown, hasCam: !!m.hasCam, item: ITEMS.includes(m.item) ? m.item : null, ride: Object.hasOwn(RIDES, m.ride) ? m.ride : null, screen: null, dance: false, rec: false, music: null, musicLabel: null, ws,
+            status: ['available', 'meeting', 'busy'].includes(m.status) ? m.status : 'available', muted: !!m.muted, camOff: !!m.camOff, micDown: !!m.micDown, hasCam: !!m.hasCam, item: ITEMS.includes(m.item) ? m.item : null, tinsel: !!m.tinsel, ride: Object.hasOwn(RIDES, m.ride) ? m.ride : null, screen: null, dance: false, rec: false, music: null, musicLabel: null, ws,
             slackIdentity: presenceKey(who, name),
             partyHost: emailIsHost(email, HOST_EMAILS),
           };
@@ -849,6 +849,7 @@ wss.on('connection', (ws, req) => {
       me.status = STATUSES.includes(m.status) ? m.status : 'available';
       me.muted = !!m.muted; me.camOff = !!m.camOff; me.micDown = !!m.micDown; me.hasCam = !!m.hasCam;
       me.item = ITEMS.includes(m.item) ? m.item : null;
+      me.tinsel = !!m.tinsel;
       me.ride = Object.hasOwn(RIDES, m.ride) ? m.ride : null;
       me.screen = typeof m.screen === 'string' && m.screen ? m.screen.slice(0, 80) : null;
       me.dance = !!m.dance;
@@ -959,8 +960,10 @@ wss.on('connection', (ws, req) => {
       else if (m.op === 'clues') reply(party.setClues(!!me.partyHost, m.clues));
       else if (m.op === 'vote-open') reply(party.openVote(!!me.partyHost));
       else if (m.op === 'vote') reply(party.castVote(self, m.target, people));
-      else if (m.op === 'vote-reveal') reply(party.revealVote(!!me.partyHost, m.pick, people));
-      else if (m.op === 'role-reveal') reply(party.revealRole(!!me.partyHost));
+      else if (m.op === 'vote-reveal') reply(party.revealVote(!!me.partyHost, people));
+      else if (m.op === 'out') reply(party.setOut(!!me.partyHost, m.id, m.reason, people));
+      else if (m.op === 'restore') reply(party.restore(!!me.partyHost, m.id, people));
+      else if (m.op === 'role-reveal') reply(party.revealRole(!!me.partyHost, m.id, people));
       else if (m.op === 'parcel') reply(party.startParcel(!!me.partyHost, people));
       else if (m.op === 'guess-start') reply(party.startGuess(!!me.partyHost, m.minutes));
       else if (m.op === 'guess-time') reply(party.setRoundMinutes(!!me.partyHost, m.minutes));

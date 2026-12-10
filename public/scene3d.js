@@ -185,10 +185,6 @@ export function createScene(glCanvas) {
         g.fillStyle = 'rgba(0,0,0,0.18)';
         g.fillRect(i * px, j * px + px - 1, px, 1);
       }
-      g.font = '800 28px system-ui, sans-serif';
-      g.fillStyle = '#5c2430';
-      g.fillText('CHRISTMAS PARTY', 7.2 * px, 18.4 * px);
-      g.fillText('CHRISTMAS PARTY', 6.4 * px, 26.2 * px);
     });
     const paintGarden = (g, rect, px) => {
       for (let i = 0; i < rect.w; i++) for (let j = 0; j < rect.h; j++) {
@@ -439,7 +435,7 @@ export function createScene(glCanvas) {
   function buildPerson(p, chair) {
     const group = new THREE.Group();
     const lift = p.ride ? RIDES[p.ride].lift : 0;
-    const boxes = avatarBoxes(p.look, 'y+', 0, p.item, chair ? SIT[chair.type] : null, true).map((b) => ({ ...b, z: b.z + lift }));
+    const boxes = avatarBoxes(p.look, 'y+', 0, p.item, chair ? SIT[chair.type] : null, true, p.tinsel).map((b) => ({ ...b, z: b.z + lift }));
     if (p.cloak) boxes.push(...cloakBoxes(p.look?.shirt || '#8d1d2c').map((b) => ({ ...b, z: b.z + lift })));
     if (p.holdingParcel) boxes.push(...parcelBoxes().map((b) => ({ ...b, z: b.z + lift })));
     if (p.ride) boxes.push(...vehicleBoxes(p.ride, 'y'));
@@ -470,7 +466,7 @@ export function createScene(glCanvas) {
       seen.add(p.id);
       const chair = chairOf(p);
       const dancing = p.dance && !chair && !p.ride && !(p.step > 0);
-      const key = JSON.stringify([p.look, p.item, p.ride, chair?.type, p.meeting, p.cloak ? 1 : 0, p.holdingParcel ? 1 : 0]);
+      const key = JSON.stringify([p.look, p.item, p.ride, chair?.type, p.meeting, p.cloak ? 1 : 0, p.holdingParcel ? 1 : 0, p.tinsel ? 1 : 0]);
       let e = people.get(p.id);
       if (!e || e.key !== key) {
         if (e) dropPerson(e);
