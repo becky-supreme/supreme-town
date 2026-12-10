@@ -8,7 +8,7 @@ import { WebSocket } from 'ws';
 import { zoneOf, spatiallyNear, staticObjects, CHAIRS } from './world.js';
 import { cloakBoxes } from './avatar.js';
 import {
-  atRoundTable, wearingCloak, guessGroup, GROUP_SPOTS, HALL_SPOTS, HANGOUT_SPOTS, DECOY, PRESENTS, inDungeon, PILLARS, nearPillar, inTableCircle, SPECTATOR_SPOTS,
+  atRoundTable, wearingCloak, guessGroup, GROUP_SPOTS, HALL_SPOTS, HANGOUT_SPOTS, DECOY, PRESENTS, inDungeon, PILLARS, nearPillar, inTableCircle, SPECTATOR_SPOTS, PORTALS, isBesideTile,
 } from './traitors-map.js';
 import { viewFog } from './view-fog.js';
 import { createParty, codeOk, emailIsHost, tallyVotes, buildRoute, parcelDurationMs, parcelHops, PARCEL_HOP_MS, PARCEL_MIN_MS, PARCEL_MAX_MS, DEFAULT_FOREHEADS } from './traitors.js';
@@ -106,6 +106,12 @@ test('the round table has 20 seats and the maze decoy is not a present', () => {
     assert.equal(seats.some((c) => c.x === s.x && c.y === s.y), false);
   }
   assert.equal(guessGroup(GROUP_SPOTS[0].x + 0.5, GROUP_SPOTS[0].y + 0.5), 1);
+  const up = PORTALS.find((p) => p.id === 'up');
+  const down = PORTALS.find((p) => p.id === 'down');
+  assert.ok(up.w >= 5 && up.d >= 2);
+  assert.equal(isBesideTile(up, down.to[0], down.to[1]), true);
+  assert.equal(solid.has(`${down.to[0]},${down.to[1]}`), false);
+  assert.equal(down.to[0] >= up.x && down.to[0] < up.x + up.w && down.to[1] >= up.y && down.to[1] < up.y + up.d, false);
 });
 
 test('votes count a double vote as two, and a tie is visible', () => {
