@@ -11,7 +11,7 @@ import {
   atRoundTable, wearingCloak, guessGroup, GROUP_SPOTS, HALL_SPOTS, HANGOUT_SPOTS, DECOY, PRESENTS, inDungeon, PILLARS, nearPillar, inTableCircle, SPECTATOR_SPOTS,
 } from './traitors-map.js';
 import { viewFog } from './view-fog.js';
-import { createParty, codeOk, emailIsHost, tallyVotes, buildRoute, DEFAULT_FOREHEADS } from './traitors.js';
+import { createParty, codeOk, emailIsHost, tallyVotes, buildRoute, parcelDurationMs, parcelHops, PARCEL_HOP_MS, PARCEL_MIN_MS, PARCEL_MAX_MS, DEFAULT_FOREHEADS } from './traitors.js';
 
 const person = (id, name, x, y, key = id) => ({ id, name, key, x, y, host: false });
 
@@ -320,6 +320,26 @@ test('Who Am I starts at 5 minutes and the host can change it', () => {
   assert.equal(view.guessMinutes, 3);
 });
 
+test('pass the parcel is scheduled for 20 to 35 seconds', () => {
+  const seen = new Set();
+  for (let i = 0; i <= 15; i++) {
+    const ms = parcelDurationMs(() => i / 15);
+    assert.ok(ms >= PARCEL_MIN_MS && ms <= PARCEL_MAX_MS, String(ms));
+    assert.equal(ms % 1000, 0);
+    seen.add(ms);
+    const hops = parcelHops(ms);
+    const stop = hops * PARCEL_HOP_MS;
+    assert.ok(stop >= PARCEL_MIN_MS && stop <= PARCEL_MAX_MS, `stop ${stop} from ${ms}`);
+  }
+  assert.equal(seen.has(PARCEL_MIN_MS), true);
+  assert.equal(seen.has(PARCEL_MAX_MS), true);
+  assert.ok(seen.size > 2);
+  const route = buildRoute(['a', 'b', 'c'], 'b', () => 0, parcelHops(20_000));
+  assert.equal(route.at(-1), 'b');
+  assert.equal(route.length * PARCEL_HOP_MS >= PARCEL_MIN_MS, true);
+  assert.equal(route.length * PARCEL_HOP_MS <= PARCEL_MAX_MS, true);
+});
+
 test('the parcel grants one double vote and a present can only be found once', () => {
   let queued = null;
   const game = createParty({
@@ -334,10 +354,12 @@ test('the parcel grants one double vote and a present can only be found once', (
   assert.equal(game.startParcel(true, people).ok, true);
   assert.equal(game.view(alex, people).doubleId, null);
   let guard = 0;
-  while (queued && guard < 30) { const fn = queued; queued = null; fn(); guard++; }
+  while (queued && guard < 120) { const fn = queued; queued = null; fn(); guard++; }
   const done = game.view(alex, people);
   assert.equal(done.parcel.running, false);
   assert.equal(done.doubleId, 'alex');
+  const elapsed = guard * PARCEL_HOP_MS;
+  assert.ok(elapsed >= PARCEL_MIN_MS && elapsed <= PARCEL_MAX_MS, `parcel ran ${elapsed}ms`);
   game.setRoles(true, { alex: 'faithful', blair: 'faithful' }, people);
   game.openVote(true);
   game.castVote(alex, blair.id, people);

@@ -16,6 +16,24 @@ export const GUESS_MIN_MINUTES = 1;
 export const GUESS_MAX_MINUTES = 30;
 export const CLUE_LIMIT = ROOM_COUNT;
 export const PARCEL_HOP_MS = 420;
+export const PARCEL_MIN_MS = 20_000;
+export const PARCEL_MAX_MS = 35_000;
+
+// A whole number of seconds from 20 to 35, chosen once on the server.
+export function parcelDurationMs(random = Math.random) {
+  const steps = (PARCEL_MAX_MS - PARCEL_MIN_MS) / 1000;
+  const pick = Math.min(steps, Math.floor(Number(random()) * (steps + 1)));
+  return (PARCEL_MIN_MS / 1000 + pick) * 1000;
+}
+
+// How many hops fit that duration. The parcel moves on every hop, and the last
+// hop is the one that stops it, so every client sees the same length.
+export function parcelHops(durationMs, hopMs = PARCEL_HOP_MS) {
+  const minHops = Math.ceil(PARCEL_MIN_MS / hopMs);
+  const maxHops = Math.floor(PARCEL_MAX_MS / hopMs);
+  const hops = Math.round(Number(durationMs) / hopMs);
+  return Math.min(maxHops, Math.max(minHops, hops));
+}
 
 export function codeOk(code, expected) {
   if (!expected || typeof code !== 'string') return false;
@@ -60,18 +78,13 @@ export function tallyVotes(ballots, doubleId) {
     .sort((a, b) => b.votes - a.votes || (a.id < b.id ? -1 : 1));
 }
 
-export function buildRoute(ids, winnerId, random) {
+export function buildRoute(ids, winnerId, random, hops = ids.length * 2) {
   if (!ids.length) return [];
+  const count = Math.max(1, hops);
   const start = Math.floor(random() * ids.length);
-  const laps = 2;
   const route = [];
-  for (let n = 0; n < ids.length * laps; n++) route.push(ids[(start + n) % ids.length]);
-  let guard = 0;
-  while (route[route.length - 1] !== winnerId && guard <= ids.length) {
-    route.push(ids[(start + route.length) % ids.length]);
-    guard++;
-  }
-  if (route[route.length - 1] !== winnerId) route.push(winnerId);
+  for (let n = 0; n < count; n++) route.push(ids[(start + n) % ids.length]);
+  route[route.length - 1] = winnerId;
   return route;
 }
 
@@ -321,7 +334,8 @@ export function createParty({
       if (here.length < 2) return fail('At least two people need to be inside the Round Table circle.');
       const ids = here.map((p) => p.id);
       const winner = here[Math.floor(random() * here.length)];
-      const route = buildRoute(ids, winner.id, random);
+      const durationMs = parcelDurationMs(random);
+      const route = buildRoute(ids, winner.id, random, parcelHops(durationMs, hopMs));
       state.parcel = { running: true, route, i: 0, holderId: route[0], winnerId: winner.id, winnerKey: winner.key };
       state.doubleKey = null;
       armParcel();
