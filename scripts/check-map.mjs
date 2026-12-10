@@ -16,7 +16,7 @@ const claim = (name, x, y, w, d) => {
     owner.set(k, name);
   }
 };
-for (const o of staticObjects()) claim(o.id, o.x, o.y, o.w, o.d);
+for (const o of staticObjects()) if (!o.passable) claim(o.id, o.x, o.y, o.w, o.d);
 for (const d of DESKS) claim(`desk ${d.id}`, d.x, d.y, d.w, d.d);
 for (const b of bots) claim(`receptionist ${b.name}`, b.x, b.y, 1, 1);
 const seats = new Set();

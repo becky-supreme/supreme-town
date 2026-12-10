@@ -185,7 +185,7 @@ export const WALL_SIGNS = [
 ];
 
 // ---------- things to carry and ride ----------
-export const ITEMS = ['coffee', 'lunch', 'beer', 'cocktail', 'soda'];
+export const ITEMS = ['coffee', 'lunch', 'beer', 'cocktail', 'soda', 'wine'];
 export const RIDES = {
   bike: { speed: 9, lift: 0.22, name: 'bike' },
   kart: { speed: 12.5, lift: 0.12, name: 'go-kart' },

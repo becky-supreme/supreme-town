@@ -76,7 +76,7 @@ function rebuildObjects() {
   scene.setStatic(objects.filter((o) => o.kind !== 'desk'));
   scene.setDesks(objects.filter((o) => o.kind === 'desk'));
   solid = new Set();
-  for (const o of objects) for (let i = 0; i < o.w; i++) for (let j = 0; j < o.d; j++) solid.add(`${o.x + i},${o.y + j}`);
+  for (const o of objects) if (!o.passable) for (let i = 0; i < o.w; i++) for (let j = 0; j < o.d; j++) solid.add(`${o.x + i},${o.y + j}`);
 }
 const walkable = (i, j) => insideMap(i, j) && !solid.has(`${i},${j}`);
 const tileOf = (p) => [Math.floor(p.x), Math.floor(p.y)];
@@ -137,12 +137,13 @@ async function toggleRecording() {
   else toast("Couldn't start recording in this browser.");
 }
 $('btnRec').onclick = toggleRecording;
-$('btnGallery').onclick = () => {
-  const on = document.body.classList.toggle('gallery');
+function setGallery(on) {
+  document.body.classList.toggle('gallery', on);
   $('btnGallery').textContent = on ? 'Close gallery' : 'Gallery';
   $('btnGallery').classList.toggle('on', on);
   if (!on) document.querySelectorAll('#videos .tile.spot').forEach((t) => t.classList.remove('spot'));
-};
+}
+$('btnGallery').onclick = () => setGallery(!document.body.classList.contains('gallery'));
 $('videos').addEventListener('click', (e) => {
   if (!document.body.classList.contains('gallery')) return;
   const tile = e.target.closest('.tile');
@@ -197,10 +198,15 @@ function applyParty(view) {
     toast(`${who} has the parcel. Their next vote counts as 2.`);
   }
   if (!prev.vote?.open && view.vote?.open) toast('Banishment vote is open. Sit at the Round Table to vote.');
-  if (prev.vote?.open && view.banished && view.banished.id !== prev.banished?.id) toast(`${view.banished.name} is banished.`);
-  if (!prev.banished?.shown && view.banished?.shown) {
-    const role = view.banished.role === 'traitor' ? 'a Traitor' : view.banished.role === 'faithful' ? 'a Faithful' : 'not assigned a role';
-    toast(`${view.banished.name} was ${role}.`);
+  if (!prev.voting && view.voting) setGallery(true);
+  document.body.classList.toggle('voting', !!view.vote?.open);
+  const prevOut = new Map((prev.out || []).map((p) => [p.id, p]));
+  for (const p of view.out || []) {
+    if (!prevOut.has(p.id)) toast(`${p.name} is out.`);
+    if (p.shown && p.role && !prevOut.get(p.id)?.shown) {
+      const word = p.role === 'traitor' ? 'a Traitor' : p.role === 'faithful' ? 'a Faithful' : 'not assigned a role';
+      toast(`${p.name} was ${word}.`);
+    }
   }
   if (view.notice && view.notice.at !== prev.notice?.at) toast(view.notice.text);
   if (!prev.guess && view.guess) {
@@ -215,7 +221,7 @@ let reconnectTries = 0;
 function connect(profile) {
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
   ws.onopen = () => {
-    const where = me ? { status: me.status, muted: me.muted, camOff: me.camOff, micDown: !!me.micDown, hasCam: !!liveTrack('video') && !me.camOff && !me.meeting, item: me.item, ride: me.ride } : {};
+    const where = me ? { status: me.status, muted: me.muted, camOff: me.camOff, micDown: !!me.micDown, hasCam: !!liveTrack('video') && !me.camOff && !me.meeting, item: me.item, tinsel: !!me.tinsel, ride: me.ride } : {};
     send({ t: 'join', ...profile, ...(me ? { name: me.name, look: me.look } : {}), ...where });
   };
   ws.onclose = (e) => {
@@ -293,6 +299,7 @@ function connect(profile) {
           if (me.follow) stopFollowing();
           if (me.ride) { me.ride = null; sendState(); }
           me.dance = false;
+          if (m.summon) setGallery(true);
         }
       }
     } else if (m.t === 'traitors') {
@@ -304,7 +311,7 @@ function connect(profile) {
       if (p) { p.look = m.look; p.name = m.name; }
     } else if (m.t === 'state') {
       const p = players.get(m.id);
-      if (p) norm(Object.assign(p, { status: m.status, muted: m.muted, camOff: m.camOff, micDown: !!m.micDown, hasCam: !!m.hasCam, item: m.item, ride: m.ride, screen: m.screen, dance: m.dance, rec: m.rec }));
+      if (p) norm(Object.assign(p, { status: m.status, muted: m.muted, camOff: m.camOff, micDown: !!m.micDown, hasCam: !!m.hasCam, item: m.item, tinsel: !!m.tinsel, ride: m.ride, screen: m.screen, dance: m.dance, rec: m.rec }));
     } else if (m.t === 'dm') {
       const thread = dmThreads.get(m.from) || [];
       thread.push({ mine: false, text: m.text });
@@ -670,15 +677,17 @@ function applyMedia() {
   $('btnRec').textContent = recorder.active() ? `Stop recording ${recorder.elapsed()}` : 'Record';
   $('btnRec').classList.toggle('recording', recorder.active());
   $('btnRide').hidden = !me.ride;
-  $('btnItem').hidden = !me.item;
-  $('btnItem').textContent = { coffee: 'Finish coffee', lunch: 'Finish lunch', beer: 'Finish beer', cocktail: 'Finish cocktail', soda: 'Finish drink' }[me.item] || 'Put it down';
+  $('btnItem').hidden = !me.item && !me.tinsel;
+  $('btnItem').textContent = me.item
+    ? ({ coffee: 'Finish coffee', lunch: 'Finish lunch', beer: 'Finish beer', cocktail: 'Finish cocktail', soda: 'Finish drink', wine: 'Finish mulled wine' }[me.item] || 'Put it down')
+    : 'Take off tinsel';
   $('btnDance').classList.toggle('sharing', !!me.dance);
   $('btnDance').textContent = me.dance ? 'Stop dancing' : 'Dance';
   $('btnSound').textContent = sound.isMuted() ? 'Sound off' : 'Sound on';
   $('btnSound').classList.toggle('off', sound.isMuted());
   refreshDeviceWarning();
 }
-function sendState() { send({ t: 'state', status: me.status, muted: me.muted, camOff: me.camOff, micDown: !!me.micDown, hasCam: !!liveTrack('video') && !me.camOff && !me.meeting, item: me.item, ride: me.ride, screen: me.screen || null, dance: !!me.dance, rec: recorder.active() }); }
+function sendState() { send({ t: 'state', status: me.status, muted: me.muted, camOff: me.camOff, micDown: !!me.micDown, hasCam: !!liveTrack('video') && !me.camOff && !me.meeting, item: me.item, tinsel: !!me.tinsel, ride: me.ride, screen: me.screen || null, dance: !!me.dance, rec: recorder.active() }); }
 
 // ---------- dancing, sound and decorating ----------
 function setDance(on) {
@@ -1068,7 +1077,7 @@ $('deviceWarn').onclick = () => {
   reacquire({ audio: !!(me?.micDown || pendingNoMic), video: !!me?.camDown }, true);
 };
 $('btnRide').onclick = () => { me.ride = null; sound.play('hopOff'); applyMedia(); sendState(); };
-$('btnItem').onclick = () => { me.item = null; applyMedia(); sendState(); };
+$('btnItem').onclick = () => { if (me.item) me.item = null; else me.tinsel = false; applyMedia(); sendState(); };
 async function setStatus(status) {
   if (!me || me.status === status) return;
   const wasQuiet = me.meeting;
@@ -1432,6 +1441,13 @@ canvas.addEventListener('click', (e) => {
 });
 
 // ---------- using things ----------
+function giveItem(item) {
+  me.item = item;
+  me.itemUntil = Date.now() + 10 * 60000;
+  sound.play(['beer', 'cocktail', 'soda', 'wine'].includes(item) ? 'drink' : 'pickup');
+  applyMedia();
+  sendState();
+}
 function interact(o) {
   pending = null;
   if (o.kind === 'bot') return openBot(o.bot);
@@ -1442,7 +1458,8 @@ function interact(o) {
   if (o.kind === 'decoy') { sound.play('blip'); return toast('It is empty. Just a box and a note: the Traitors send their regards.'); }
   if (o.kind === 'host-panel') { sound.play('blip'); return party.pressPanel(); }
   if (o.kind === 'pillar') { sound.play('blip'); return send({ t: 'traitors', op: 'guess-me' }); }
-  if (o.kind === 'pickup') { me.item = o.item; me.itemUntil = Date.now() + 10 * 60000; sound.play(['beer', 'cocktail', 'soda'].includes(o.item) ? 'drink' : 'pickup'); }
+  if (o.kind === 'pickup') { giveItem(o.item); }
+  if (o.kind === 'tinsel') { me.tinsel = !me.tinsel; sound.play('blip'); toast(me.tinsel ? 'You are wearing tinsel.' : 'You took the tinsel off.'); }
   if (o.kind === 'vehicle') { me.ride = o.ride; me.dance = false; closePanel(); sound.play('hop'); if (o.ride === 'kart') sound.play('engine'); }
   applyMedia();
   sendState();
@@ -1461,6 +1478,7 @@ function hintFor(o) {
     if (partyView?.pillar?.group === o.group) return partyView.pillar.name;
     return '<kbd>E</kbd>Be the guesser';
   }
+  if (o.kind === 'tinsel') return me?.tinsel ? '<kbd>E</kbd>Take the tinsel off' : 'Walk over the tinsel';
   return `<kbd>E</kbd>${esc(o.label)}`;
 }
 
@@ -1586,6 +1604,10 @@ let showSquares = false; // press G: the corner label shows which square the mou
 function update(dt, now) {
   if (!me) return;
   if (me.item && Date.now() > me.itemUntil) { me.item = null; applyMedia(); sendState(); }
+  const tx = Math.floor(me.x), ty = Math.floor(me.y);
+  const onTinsel = objects.some((o) => o.kind === 'tinsel' && tx >= o.x && tx < o.x + o.w && ty >= o.y && ty < o.y + o.d);
+  if (onTinsel && !me.tinsel) { me.tinsel = true; sound.play('blip'); toast('You are wearing tinsel.'); applyMedia(); sendState(); }
+  if (near?.kind === 'pickup' && near.item === 'wine' && me.item !== 'wine') giveItem('wine');
   // keyboard: step to the next tile in the held direction
   if (!me.path.length && !typing() && !arcade.isOpen()) {
     const [i, j] = tileOf(me);
@@ -1788,7 +1810,7 @@ function drawLabels(now, distance) {
       pill(o.bot.name, s.x, s.y - 9, o.bot.color);
       pill(o.bot.title, s.x, s.y + 8, 'rgba(15,12,30,.8)', '#d9d4f5', '10px system-ui, sans-serif');
       if (o.bot.needsContext) bubble('Needs context', s.x, s.y - 24);
-    } else if (o.kind === 'pickup' || o.kind === 'vehicle' || o.kind === 'arcade' || o.kind === 'portal' || o.kind === 'host-panel' || o.kind === 'decoy' || o.kind === 'pillar') {
+    } else if (o.kind === 'pickup' || o.kind === 'tinsel' || o.kind === 'vehicle' || o.kind === 'arcade' || o.kind === 'portal' || o.kind === 'host-panel' || o.kind === 'decoy' || o.kind === 'pillar') {
       if (Math.hypot(o.x + 0.5 - me.x, o.y + 0.5 - me.y) > 7) continue;
       const s = scene.screenOf(o.x + 0.5, o.y + 0.5, o.top + 0.5);
       if (s.visible) pill(o.label, s.x, s.y, 'rgba(15,12,30,.8)', '#fff', '10px system-ui, sans-serif');
@@ -1820,8 +1842,9 @@ function drawLabels(now, distance) {
     const forehead = partyView?.guess?.foreheads?.find((f) => f.id === p.id);
     if (forehead && p !== me) { pill(forehead.name, s.x, s.y - up, '#4a1018', '#f3e2a4', '700 13px system-ui, sans-serif'); up += 20; }
     if (partyView?.doubleId && p.id === partyView.doubleId) { pill('Double vote', s.x, s.y - up, '#c9a227', '#1a1208', '700 11px system-ui, sans-serif'); up += 19; }
-    if (partyView?.banished?.id === p.id) {
-      const word = partyView.banished.shown ? (partyView.banished.role === 'traitor' ? 'Traitor' : partyView.banished.role === 'faithful' ? 'Faithful' : 'Banished') : 'Banished';
+    const marked = partyView?.out?.find((o) => o.id === p.id);
+    if (marked) {
+      const word = marked.shown ? (marked.role === 'traitor' ? 'Traitor' : marked.role === 'faithful' ? 'Faithful' : 'Out') : 'Out';
       pill(word, s.x, s.y - up, '#6e1020'); up += 19;
     }
     if (p.meeting && !atDesk.has(p)) { pill(STATUS[p.status].label, s.x, s.y - up, STATUS[p.status].color); up += 19; }

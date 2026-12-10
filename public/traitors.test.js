@@ -58,6 +58,9 @@ test('Guess Who rooms are isolated from each other and from the hall', () => {
     { x: HANGOUT_SPOTS[0].x + 0.5, y: HANGOUT_SPOTS[0].y + 0.5 },
     { x: HANGOUT_SPOTS[1].x + 0.5, y: HANGOUT_SPOTS[1].y + 0.5 },
   ), false);
+  assert.equal(zoneOf(HANGOUT_SPOTS[0].x + 4.5, HANGOUT_SPOTS[0].y + 0.5), 'traitors-sofas');
+  assert.equal(zoneOf(HANGOUT_SPOTS[0].x + 5.5, HANGOUT_SPOTS[0].y + 0.5), 'traitors');
+  assert.equal(spatiallyNear({ x: HANGOUT_SPOTS[0].x + 0.5, y: HANGOUT_SPOTS[0].y + 0.5 }, { x: HANGOUT_SPOTS[0].x + 5.5, y: HANGOUT_SPOTS[0].y + 0.5 }), false);
 });
 
 function tableCenterish() {
@@ -178,23 +181,43 @@ test('roles, foreheads and clues stay private', () => {
 
   assert.match(game.castVote(alex, blair.id, people).error, /No vote/);
   game.openVote(true);
-  assert.match(game.castVote(cam, alex.id, people).error, /Round Table/);
+  const ballot = game.view(cam, people).vote;
+  assert.equal(ballot.open, true);
+  assert.deepEqual(ballot.choices.map((c) => c.name).sort(), ['Alex', 'Blair', 'Cam']);
+  assert.equal(ballot.tally, undefined);
+  assert.equal(JSON.stringify(ballot).includes('ballots'), false);
+  assert.equal(game.castVote(evie, alex.id, people).ok, false);
   assert.equal(game.castVote(alex, blair.id, people).ok, true);
+  const locked = game.view(alex, people).vote;
+  assert.equal(locked.locked, true);
+  assert.deepEqual(locked.choices, []);
+  assert.equal(locked.tally, undefined);
   const progress = game.view({ ...alex, host: true }, people);
-  assert.equal(progress.vote.table.find((p) => p.id === 'alex').voted, true);
-  assert.equal(progress.vote.table.find((p) => p.id === 'blair').voted, false);
-  assert.equal(progress.vote.table.some((p) => p.target), false);
+  assert.equal(progress.vote.ballots.find((b) => b.voterId === 'alex').targetName, 'Blair');
+  assert.equal(progress.vote.waiting.some((p) => p.id === 'blair'), true);
   assert.equal(game.castVote(blair, alex.id, people).ok, true);
-  const revealed = game.revealVote(true, null, people);
-  assert.equal(revealed.ok, false);
-  assert.ok(revealed.tie.includes('alex'));
-  assert.equal(game.revealVote(true, 'blair', people).ok, true);
-  const shown = game.view(cam, people);
-  assert.equal(shown.banished.name, 'Blair');
-  assert.equal(shown.banished.shown, false);
-  game.revealRole(true);
-  assert.equal(game.view(cam, people).banished.role, 'traitor');
-  assert.equal(game.view(cam, people).banished.shown, true);
+  assert.equal(game.revealVote(true, people).ok, true);
+  const playerAfter = game.view(cam, people);
+  assert.equal(playerAfter.vote.tally, undefined);
+  assert.equal(JSON.stringify(playerAfter.vote).includes('ballots'), false);
+  assert.equal(playerAfter.vote.choices.length, 0);
+  const hostAfter = game.view({ ...alex, host: true }, people);
+  assert.equal(hostAfter.vote.tally.find((row) => row.id === 'blair').votes, 1);
+  assert.equal(hostAfter.vote.ballots.length, 2);
+  assert.equal(game.setOut(false, 'blair', 'banished', people).ok, false);
+  assert.equal(game.setOut(true, 'blair', 'banished', people).ok, true);
+  assert.equal(game.setOut(true, 'cam', 'murdered', people).ok, true);
+  game.openVote(true);
+  const next = game.view(alex, people).vote;
+  assert.deepEqual(next.choices.map((c) => c.id), ['alex']);
+  assert.match(game.castVote(blair, alex.id, people).error, /out/);
+  assert.match(game.castVote(cam, alex.id, people).error, /out/);
+  assert.equal(game.restore(true, 'blair', people).ok, true);
+  const restored = game.view(alex, people).vote.choices.map((c) => c.id).sort();
+  assert.deepEqual(restored, ['alex', 'blair']);
+  assert.equal(game.revealRole(true, 'cam', people).ok, true);
+  assert.equal(game.view(dee, people).out.find((p) => p.id === 'cam').role, 'faithful');
+  assert.equal(game.view(dee, people).out.find((p) => p.id === 'cam').reason, undefined);
 });
 
 test('Who Am I defaults to the seven names, and the host can edit or reshuffle them', () => {
@@ -243,13 +266,8 @@ test('summon seats people with a role and stands the banished player beside the 
   assert.match(game.summon(false, people, seats, SPECTATOR_SPOTS).error, /host/);
   assert.match(game.summon(true, people, seats, SPECTATOR_SPOTS).error, /role/);
   game.setRoles(true, { fay: 'faithful', tia: 'traitor', sol: 'faithful', bea: 'traitor', host: 'faithful' }, people);
-  fay.x = seats[0].x + 0.5; fay.y = seats[0].y + 0.5;
-  tia.x = seats[1].x + 0.5; tia.y = seats[1].y + 0.5;
-  bea.x = seats[2].x + 0.5; bea.y = seats[2].y + 0.5;
-  game.openVote(true);
-  assert.equal(game.castVote(fay, bea.id, people).ok, true);
-  assert.equal(game.castVote(tia, bea.id, people).ok, true);
-  assert.equal(game.revealVote(true, null, people).ok, true);
+  assert.equal(game.setOut(true, 'bea', 'banished', people).ok, true);
+  assert.equal(game.setOut(true, 'sol', 'murdered', people).ok, true);
   fay.x = 0.5; fay.y = 32.5;
   tia.x = GROUP_SPOTS[3].x + 0.5; tia.y = GROUP_SPOTS[3].y + 0.5;
   sol.x = HANGOUT_SPOTS[1].x + 0.5; sol.y = HANGOUT_SPOTS[1].y + 0.5;
@@ -261,7 +279,7 @@ test('summon seats people with a role and stands the banished player beside the 
   const byId = new Map(result.moves.map((m) => [m.id, m]));
   assert.equal(byId.has('una'), false);
   const used = new Set();
-  for (const id of ['host', 'fay', 'tia', 'sol']) {
+  for (const id of ['host', 'fay', 'tia']) {
     const m = byId.get(id);
     assert.equal(m.kind, 'seat');
     assert.equal(inTableCircle(m.x, m.y), true);
@@ -271,12 +289,17 @@ test('summon seats people with a role and stands the banished player beside the 
     used.add(tile);
     assert.notEqual(tile, `${seats[0].x},${seats[0].y}`);
   }
-  const watch = byId.get('bea');
-  assert.equal(watch.kind, 'spectator');
-  assert.equal(inTableCircle(watch.x, watch.y), false);
-  assert.equal(inDungeon(watch.x, watch.y), true);
-  assert.equal(wearingCloak(watch.x, watch.y), true);
-  assert.equal(seats.some((s) => s.x === Math.floor(watch.x) && s.y === Math.floor(watch.y)), false);
+  const watchers = ['bea', 'sol'].map((id) => byId.get(id));
+  const watchTiles = new Set();
+  for (const watch of watchers) {
+    assert.equal(watch.kind, 'spectator');
+    assert.equal(inTableCircle(watch.x, watch.y), false);
+    assert.equal(inDungeon(watch.x, watch.y), true);
+    assert.equal(wearingCloak(watch.x, watch.y), true);
+    assert.equal(seats.some((s) => s.x === Math.floor(watch.x) && s.y === Math.floor(watch.y)), false);
+    watchTiles.add(`${Math.floor(watch.x)},${Math.floor(watch.y)}`);
+  }
+  assert.equal(watchTiles.size, 2);
   assert.equal(game.view(una, people).notice.text, 'The Round Table is called');
   assert.match(game.summon(true, people, seats.slice(0, 2), SPECTATOR_SPOTS).error, /chair/);
 });
@@ -315,12 +338,14 @@ test('the parcel grants one double vote and a present can only be found once', (
   const done = game.view(alex, people);
   assert.equal(done.parcel.running, false);
   assert.equal(done.doubleId, 'alex');
+  game.setRoles(true, { alex: 'faithful', blair: 'faithful' }, people);
   game.openVote(true);
   game.castVote(alex, blair.id, people);
   game.castVote(blair, blair.id, people);
-  game.revealVote(true, null, people);
-  const tally = game.view(blair, people).vote.tally.find((row) => row.id === 'blair');
+  game.revealVote(true, people);
+  const tally = game.view({ ...alex, host: true }, people).vote.tally.find((row) => row.id === 'blair');
   assert.equal(tally.votes, 3);
+  assert.equal(game.view(blair, people).vote.tally, undefined);
 
   const spot = PRESENTS[0];
   const near = person('alex', 'Alex', spot.x + 1.5, spot.y + 0.5, 'ka');

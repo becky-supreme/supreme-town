@@ -43,8 +43,8 @@ const HALF = { body: [0.19, 0.11], head: [0.17, 0.16] }; // half-width and half-
 
 // sit: the height of the seat when sitting, or null when standing.
 // all: draw features on every side (for 3D, where the camera can see them all).
-export function avatarBoxes(look, facing = 'y+', step = 0, item = null, sit = null, all = false) {
-  if (look?.custom?.boxes?.length) return customBoxes(look.custom, item, sit);
+export function avatarBoxes(look, facing = 'y+', step = 0, item = null, sit = null, all = false, tinsel = false) {
+  if (look?.custom?.boxes?.length) return customBoxes(look.custom, item, sit, tinsel);
   const { shirt = '#4f8cff', hair = '#3b2a20', skin = '#f2c9a0' } = look || {};
   const outfit = OUTFITS.some((o) => o.id === look?.outfit) ? look.outfit : 'casual';
   const style = HAIRSTYLES.some((h) => h.id === look?.hairStyle) ? look.hairStyle : 'short';
@@ -203,6 +203,11 @@ export function avatarBoxes(look, facing = 'y+', step = 0, item = null, sit = nu
   if (item === 'beer') { B(0.24, -0.02, 0.62, 0.1, 0.1, 0.15, '#ffb020', true); B(0.24, -0.02, 0.77, 0.1, 0.1, 0.04, '#ffffff'); }
   if (item === 'cocktail') { B(0.27, 0.01, 0.62, 0.04, 0.04, 0.09, '#e8eef5'); B(0.23, -0.03, 0.71, 0.12, 0.12, 0.08, '#ff3df2', true); }
   if (item === 'soda') { B(0.25, -0.01, 0.62, 0.08, 0.08, 0.14, '#27e0ff', true); }
+  if (item === 'wine') { B(0.24, -0.02, 0.62, 0.1, 0.1, 0.12, '#f4efe6'); B(0.24, -0.02, 0.72, 0.1, 0.1, 0.05, '#7a1e2a', true); }
+  if (tinsel) {
+    const beads = ['#c9a227', '#e23b3b', '#39c98a', '#f4efe6', '#c9a227', '#e23b3b'];
+    beads.forEach((color, i) => B(-0.18 + i * 0.07, -0.16, 1.02, 0.06, 0.05, 0.06, color, true));
+  }
 
   // The quiff is placed with a negative depth so it sits on top of the head, at the front.
   for (const b of out) { if (b.d < 0) { b.y += b.d; b.d = -b.d; } if (b.w < 0) { b.x += b.w; b.w = -b.w; } }
@@ -212,13 +217,18 @@ export function avatarBoxes(look, facing = 'y+', step = 0, item = null, sit = nu
 
 // A character the AI designed from a description: used as it is, facing the front.
 // (In the 3D town the whole figure turns to face the way it walks.)
-function customBoxes(custom, item, sit) {
+function customBoxes(custom, item, sit, tinsel) {
   let out = custom.boxes.map((b) => ({ ...b }));
   if (item === 'coffee') out.push({ x: 0.3, y: -0.02, z: 0.62, w: 0.1, d: 0.1, h: 0.14, color: '#ffffff' });
   if (item === 'lunch') out.push({ x: 0.3, y: -0.1, z: 0.62, w: 0.22, d: 0.22, h: 0.05, color: '#ffffff' });
   if (item === 'beer') out.push({ x: 0.3, y: -0.02, z: 0.62, w: 0.1, d: 0.1, h: 0.17, color: '#ffb020', glow: true });
   if (item === 'cocktail') out.push({ x: 0.3, y: -0.02, z: 0.62, w: 0.12, d: 0.12, h: 0.14, color: '#ff3df2', glow: true });
   if (item === 'soda') out.push({ x: 0.3, y: -0.01, z: 0.62, w: 0.08, d: 0.08, h: 0.14, color: '#27e0ff', glow: true });
+  if (item === 'wine') out.push({ x: 0.3, y: -0.02, z: 0.62, w: 0.1, d: 0.1, h: 0.16, color: '#7a1e2a', glow: true });
+  if (tinsel) {
+    const beads = ['#c9a227', '#e23b3b', '#39c98a', '#f4efe6', '#c9a227', '#e23b3b'];
+    beads.forEach((color, i) => out.push({ x: -0.18 + i * 0.07, y: -0.16, z: 1.02, w: 0.06, d: 0.05, h: 0.06, color, glow: true }));
+  }
   if (sit !== null) {
     // sitting: lose whatever is below the waist and lower the rest onto the seat
     out = out.filter((b) => b.z + b.h > 0.5).map((b) => ({ ...b, z: Math.max(sit, b.z + sit - 0.45) }));
