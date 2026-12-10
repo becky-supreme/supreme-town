@@ -324,17 +324,19 @@ function hatch() {
     B(0.9, 1.44, 1.08, 0.2, 0.14, 0.14, '#c9a227', true),
   ];
 }
-function stairBack() {
-  return [
-    B(0.05, 0.05, 0, 1.9, 0.9, 0.16, '#3c3834'),
-    B(0.15, 0.15, 0.16, 0.7, 0.7, 0.12, '#2a2622'),
-    B(0.55, 0.2, 0.16, 0.55, 0.55, 0.2, '#4a453f'),
-    B(0.85, 0.28, 0.28, 0.4, 0.4, 0.16, '#6d655c'),
-    B(0, 0.72, 0.3, 2, 0.2, 0.18, '#1d4a32'),
-    B(0.2, 0.78, 0.42, 0.12, 0.12, 0.12, '#e23b3b', true),
-    B(0.9, 0.78, 0.44, 0.12, 0.12, 0.12, '#ffd24a', true),
-    B(1.6, 0.78, 0.42, 0.12, 0.12, 0.12, '#c9a227', true),
-  ];
+function stairBack(w, d) {
+  const boxes = [];
+  const steps = 6;
+  for (let s = 0; s < steps; s++) {
+    const depth = (d - 0.2) / steps;
+    boxes.push(B(0.28, 0.08 + s * depth, s * 0.2, w - 0.56, depth + 0.02, 0.2, s % 2 ? '#d9d0c4' : '#8d8478'));
+    boxes.push(B(0.28, 0.08 + s * depth, s * 0.2 + 0.16, w - 0.56, 0.06, 0.05, '#ffe2a0', true));
+  }
+  boxes.push(B(0, 0, 0, 0.22, d, 1.55, '#3a342f'));
+  boxes.push(B(w - 0.22, 0, 0, 0.22, d, 1.55, '#3a342f'));
+  boxes.push(B(0.02, 0.15, 1.35, 0.18, 0.18, 0.28, '#ffe2a0', true));
+  boxes.push(B(w - 0.2, 0.15, 1.35, 0.18, 0.18, 0.28, '#ffe2a0', true));
+  return boxes;
 }
 function cupboard() {
   return [
@@ -492,7 +494,9 @@ block(TABLE_X, TABLE_Y, TABLE_W, TABLE_D);
 block(3, 30, 1, 1);
 for (const [x, y] of [[2, 14], [38, 14], [2, 30], [38, 30]]) block(x, y, 1, 1);
 block(20, 11, 1, 1);
-block(19, 33, 2, 1);
+block(17, 33, 6, 2);
+block(16, 33, 1, 1);
+block(23, 33, 1, 1);
 // Pillars in the seven Who Am I rooms, and the hangout furniture.
 for (const r of ROOMS) block(r.pillar[0], r.pillar[1], 1, 1);
 for (const [x, y] of [[2, 12], [39, 12], [2, 26], [3, 26], [10, 15], [31, 15], [8, 27], [37, 27], [7, 17]]) block(x, y, 1, 1);
@@ -523,7 +527,9 @@ for (const [n, [x, y]] of [[2, 14], [38, 14], [2, 30], [38, 30]].entries()) {
   add(`castle-candle-${n}`, OX + x, OY + y, 1, 1, candle());
 }
 add('traitors-down', 9, 10, 2, 2, hatch(), { kind: 'portal', portal: 'down', label: 'Go down to the Christmas party', decor: 'traitors-hatch' });
-add('traitors-up', OX + 19, OY + 33, 2, 1, stairBack(), { kind: 'portal', portal: 'up', label: 'Back up to town' });
+add('traitors-up', OX + 17, OY + 33, 6, 2, stairBack(6, 2), { kind: 'portal', portal: 'up', label: 'Stairs up to Supreme Town' });
+add('stair-torch-w', OX + 16, OY + 33, 1, 1, brazier());
+add('stair-torch-e', OX + 23, OY + 33, 1, 1, brazier());
 add('guess-panel', OX + 20, OY + 11, 1, 1, lectern(), { kind: 'host-panel', label: 'Start Guess Who', decor: 'guess-panel' });
 for (const r of ROOMS) add(`pillar-${r.group}`, OX + r.pillar[0], OY + r.pillar[1], 1, 1, namePillar(), { kind: 'pillar', group: r.group, label: 'Clue givers: press E. Guesser: stay away!' });
 add('castle-fireplace', OX + 2, OY + 26, 2, 1, fireplace());
@@ -557,15 +563,15 @@ add('maze-decoy', MX + decoyLocal[0], MY + decoyLocal[1], 1, 1, fakePresent(), {
 
 function sideSpanSouth() {
   const boxes = [B(0, 0, 0, DW, 1, 3.15, '#6a6158'), B(0, 0, 3.15, DW, 1, 0.1, '#3a342f')];
-  boxes.push(...wreath(18.6, 0.08));
+  boxes.push(...wreath(8.2, 0.08));
   for (const x of [6, 14, 26, 34]) boxes.push(...torch(x, 0.08));
   return boxes;
 }
 
 export const DECOY = { x: MX + decoyLocal[0], y: MY + decoyLocal[1] };
 export const PORTALS = [
-  { id: 'down', x: 9, y: 10, w: 2, d: 2, to: [OX + 20, OY + 32] },
-  { id: 'up', x: OX + 19, y: OY + 33, w: 2, d: 1, to: [11, 12] },
+  { id: 'down', x: 9, y: 10, w: 2, d: 2, to: [OX + 19, OY + 32] },
+  { id: 'up', x: OX + 17, y: OY + 33, w: 6, d: 2, to: [11, 12] },
 ];
 
 export function traitorsObjects() { return objects; }
@@ -663,4 +669,5 @@ export const PLAQUES = [
   { text: 'WHO AM I', x: OX + 16, y: OY + 10.2, z: 2.15, h: 0.32, color: '#e7c56a' },
   { text: 'MULLED WINE', x: OX + 12.1, y: OY + 30.15, z: 1.35, h: 0.16, color: '#f3e2a4' },
   { text: 'TINSEL', x: OX + 15.3, y: OY + 30.15, z: 0.55, h: 0.14, color: '#f3e2a4' },
+  { text: 'STAIRS UP TO SUPREME TOWN  ↑', x: OX + 17.1, y: OY + 33.3, z: 2.35, h: 0.48, color: '#ffe2a0' },
 ];

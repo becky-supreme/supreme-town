@@ -185,6 +185,15 @@ export function createScene(glCanvas) {
         g.fillStyle = 'rgba(0,0,0,0.18)';
         g.fillRect(i * px, j * px + px - 1, px, 1);
       }
+      g.fillStyle = '#c9a227';
+      g.fillRect(18.15 * px, 30.15 * px, 3.7 * px, 2.5 * px);
+      g.fillStyle = '#1a1208';
+      g.beginPath();
+      g.moveTo(19.2 * px, 31.15 * px);
+      g.lineTo(20.8 * px, 31.15 * px);
+      g.lineTo(20 * px, 32.55 * px);
+      g.closePath();
+      g.fill();
     });
     const paintGarden = (g, rect, px) => {
       for (let i = 0; i < rect.w; i++) for (let j = 0; j < rect.h; j++) {

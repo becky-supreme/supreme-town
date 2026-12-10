@@ -1,5 +1,5 @@
 import { W, H, DESKS, zoneOf, isShared, hearRadius, spatiallyNear, staticObjects, robot, areaAt, RIDES, CHAIRS, DANCE, onDanceFloor, DECOR_AREAS, decorAreaAt } from './world.js';
-import { insideMap, wearingCloak, atRoundTable, inDungeon, PILLARS, nearPillar } from './traitors-map.js';
+import { insideMap, wearingCloak, atRoundTable, inDungeon, PILLARS, nearPillar, PORTALS } from './traitors-map.js';
 import { createPartyUI } from './traitors-ui.js';
 import * as sound from './sound.js';
 import { createRecorder, canRecord } from './recorder.js';
@@ -1447,6 +1447,12 @@ const peekBox = document.createElement('div');
 peekBox.id = 'whoPeek';
 peekBox.hidden = true;
 document.body.append(peekBox);
+const stairMark = document.createElement('div');
+stairMark.id = 'stairMark';
+stairMark.hidden = true;
+stairMark.innerHTML = '<span id="stairArrow">↑</span><b>Stairs up</b>';
+document.body.append(stairMark);
+const upPortal = PORTALS.find((p) => p.id === 'up');
 let peekOpen = null;
 function hidePeek() {
   peekOpen = null;
@@ -1499,6 +1505,7 @@ function hintFor(o) {
     return who ? `Found by ${esc(who)}` : '<kbd>E</kbd>Open the cupboard';
   }
   if (o.kind === 'decoy') return '<kbd>E</kbd>Open the present';
+  if (o.kind === 'portal' && o.portal === 'up') return '<kbd>E</kbd>Press E to go upstairs';
   if (o.kind === 'host-panel') return partyView?.host ? '<kbd>E</kbd> or <kbd>X</kbd> Start Guess Who' : 'Guess Who lectern';
   if (o.kind === 'pillar') {
     return '<kbd>E</kbd>Press E to peek';
@@ -1822,7 +1829,7 @@ function drawLabels(now, distance) {
   const dpr = devicePixelRatio || 1;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, innerWidth, innerHeight);
-  if (!me || introStart !== null) return; // keep the fly-in clean
+  if (!me || introStart !== null) { stairMark.hidden = true; return; }
   const close = distance < 46; // when zoomed right out, only people are labelled
   const seated = new Map();
   for (const p of players.values()) seated.set(`${Math.floor(p.x)},${Math.floor(p.y)}`, p);
@@ -1884,6 +1891,13 @@ function drawLabels(now, distance) {
     const s = scene.screenOf(spot.x + 0.5, spot.y + 0.5, 1.7);
     if (s.visible) pill('?', s.x, s.y - 18, '#4a1018', '#f3e2a4', '700 18px system-ui, sans-serif');
   }
+  if (inDungeon(me.x, me.y) && upPortal) {
+    stairMark.hidden = false;
+    const target = scene.screenOf(upPortal.x + upPortal.w / 2, upPortal.y + upPortal.d / 2, 1.6);
+    const self = scene.screenOf(me.x, me.y, 1);
+    const ang = Math.atan2(target.x - self.x, self.y - target.y);
+    stairMark.querySelector('#stairArrow').style.transform = `rotate(${ang}rad)`;
+  } else stairMark.hidden = true;
 }
 
 function draw(now, dt) {
