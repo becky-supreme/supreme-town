@@ -1,5 +1,5 @@
 import { W, H, DESKS, zoneOf, isShared, hearRadius, spatiallyNear, staticObjects, robot, areaAt, RIDES, CHAIRS, DANCE, onDanceFloor, DECOR_AREAS, decorAreaAt } from './world.js';
-import { insideMap, wearingCloak, atRoundTable, inDungeon, PILLARS } from './traitors-map.js';
+import { insideMap, wearingCloak, atRoundTable, inDungeon, PILLARS, nearPillar } from './traitors-map.js';
 import { createPartyUI } from './traitors-ui.js';
 import * as sound from './sound.js';
 import { createRecorder, canRecord } from './recorder.js';
@@ -304,6 +304,8 @@ function connect(profile) {
       }
     } else if (m.t === 'traitors') {
       applyParty(m.view);
+    } else if (m.t === 'traitors-peek') {
+      showPeek(m.peek);
     } else if (m.t === 'traitors-error') {
       toast(m.error || 'That did not work.');
     } else if (m.t === 'look') {
@@ -1441,6 +1443,31 @@ canvas.addEventListener('click', (e) => {
 });
 
 // ---------- using things ----------
+const peekBox = document.createElement('div');
+peekBox.id = 'whoPeek';
+peekBox.hidden = true;
+document.body.append(peekBox);
+let peekOpen = null;
+function hidePeek() {
+  peekOpen = null;
+  peekBox.hidden = true;
+  peekBox.replaceChildren();
+}
+function showPeek(p) {
+  if (!p?.group) return hidePeek();
+  peekOpen = { group: p.group };
+  peekBox.hidden = false;
+  peekBox.replaceChildren();
+  const line = document.createElement('div');
+  const note = document.createElement('small');
+  line.textContent = p.name;
+  note.textContent = 'Only you can see this. Walk away or press E to hide it.';
+  peekBox.append(line, note);
+}
+function togglePeek(group) {
+  if (peekOpen?.group === group) return hidePeek();
+  send({ t: 'traitors', op: 'peek' });
+}
 function giveItem(item) {
   me.item = item;
   me.itemUntil = Date.now() + 10 * 60000;
@@ -1457,7 +1484,7 @@ function interact(o) {
   if (o.kind === 'cupboard') { sound.play('blip'); return send({ t: 'traitors', op: 'find', id: o.presentId }); }
   if (o.kind === 'decoy') { sound.play('blip'); return toast('It is empty. Just a box and a note: the Traitors send their regards.'); }
   if (o.kind === 'host-panel') { sound.play('blip'); return party.pressPanel(); }
-  if (o.kind === 'pillar') { sound.play('blip'); return send({ t: 'traitors', op: 'guess-me' }); }
+  if (o.kind === 'pillar') { sound.play('blip'); return togglePeek(o.group); }
   if (o.kind === 'pickup') { giveItem(o.item); }
   if (o.kind === 'tinsel') { me.tinsel = !me.tinsel; sound.play('blip'); toast(me.tinsel ? 'You are wearing tinsel.' : 'You took the tinsel off.'); }
   if (o.kind === 'vehicle') { me.ride = o.ride; me.dance = false; closePanel(); sound.play('hop'); if (o.ride === 'kart') sound.play('engine'); }
@@ -1474,9 +1501,7 @@ function hintFor(o) {
   if (o.kind === 'decoy') return '<kbd>E</kbd>Open the present';
   if (o.kind === 'host-panel') return partyView?.host ? '<kbd>E</kbd> or <kbd>X</kbd> Start Guess Who' : 'Guess Who lectern';
   if (o.kind === 'pillar') {
-    if (partyView?.guess?.youAreGuesser === o.group) return 'You are the guesser. The name stays hidden from you.';
-    if (partyView?.pillar?.group === o.group) return partyView.pillar.name;
-    return '<kbd>E</kbd>Be the guesser';
+    return '<kbd>E</kbd>Press E to peek';
   }
   if (o.kind === 'tinsel') return me?.tinsel ? '<kbd>E</kbd>Take the tinsel off' : 'Walk over the tinsel';
   return `<kbd>E</kbd>${esc(o.label)}`;
@@ -1604,6 +1629,7 @@ let showSquares = false; // press G: the corner label shows which square the mou
 function update(dt, now) {
   if (!me) return;
   if (me.item && Date.now() > me.itemUntil) { me.item = null; applyMedia(); sendState(); }
+  if (peekOpen && nearPillar(me.x, me.y) !== peekOpen.group) hidePeek();
   const tx = Math.floor(me.x), ty = Math.floor(me.y);
   const onTinsel = objects.some((o) => o.kind === 'tinsel' && tx >= o.x && tx < o.x + o.w && ty >= o.y && ty < o.y + o.d);
   if (onTinsel && !me.tinsel) { me.tinsel = true; sound.play('blip'); toast('You are wearing tinsel.'); applyMedia(); sendState(); }
@@ -1853,14 +1879,10 @@ function drawLabels(now, distance) {
     if (p.bubble && p.bubble.until > now) bubble(p.bubble.text, s.x, s.y - up + 4);
     else if (p.emoteUntil && p.emoteUntil > now) bubble('👋', s.x, s.y - up + 4);
   }
-  // The Guess Who name is drawn only for someone standing at the pillar who is
-  // not that room's guesser. The server never sends the words to the guesser.
-  if (partyView?.pillar) {
-    const spot = PILLARS.find((p) => p.group === partyView.pillar.group);
-    if (spot) {
-      const s = scene.screenOf(spot.x + 0.5, spot.y + 0.5, 1.85);
-      if (s.visible) pill(partyView.pillar.name, s.x, s.y, '#4a1018', '#f3e2a4', '700 18px system-ui, sans-serif');
-    }
+  for (const spot of PILLARS) {
+    if (Math.hypot(spot.x + 0.5 - me.x, spot.y + 0.5 - me.y) > 8) continue;
+    const s = scene.screenOf(spot.x + 0.5, spot.y + 0.5, 1.7);
+    if (s.visible) pill('?', s.x, s.y - 18, '#4a1018', '#f3e2a4', '700 18px system-ui, sans-serif');
   }
 }
 

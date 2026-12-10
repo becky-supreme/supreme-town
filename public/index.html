@@ -28,6 +28,8 @@
   button { cursor: pointer; }
 
   #videos { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; z-index: 8; max-width: 90vw; }
+  #whoPeek { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); z-index: 16; width: min(440px, calc(100vw - 32px)); background: rgba(22,10,14,.96); border: 1px solid #c9a227; color: #f3e2a4; border-radius: 16px; padding: 16px 18px; text-align: center; font-weight: 800; font-size: 22px; pointer-events: none; box-shadow: 0 16px 40px rgba(0,0,0,.45); }
+  #whoPeek small { display: block; margin-top: 8px; font-size: 13px; font-weight: 650; color: #e6d7c4; }
   body.gallery.voting #videos { left: 336px; }
   body.voting #voteBar { left: 12px; top: 64px; bottom: 100px; transform: none; width: 312px; overflow: auto; }
   body.gallery #videos {
