@@ -811,6 +811,7 @@ wss.on('connection', (ws, req) => {
           players.set(me.id, me);
           const people = partyPeople();
           const self = people.find((q) => q.id === me.id);
+          party.notePlace(self);
           const arrived = party.view({ ...self, host: !!me.partyHost }, people);
           arrived.codeEnabled = !!HOST_CODE;
           ws.send(JSON.stringify({ t: 'init', id: me.id, you: pub(me), players: [...players.values()].map(pub), desks, items: publicItems(), traitors: arrived }));
@@ -833,7 +834,8 @@ wss.on('connection', (ws, req) => {
       if (!moveAllowed(me, x, y)) return ws.send(JSON.stringify({ t: 'pos', x: me.x, y: me.y })); // put them back where we have them
       const placeBefore = partyPlace(me);
       me.x = x; me.y = y; me.f = ['x+', 'x-', 'y+', 'y-'].includes(m.f) ? m.f : me.f;
-      if (partyPlace(me) !== placeBefore) pushParty();
+      const joined = party.notePlace({ id: me.id, name: me.name, key: partyKey(me), x: me.x, y: me.y });
+      if (partyPlace(me) !== placeBefore || joined) pushParty();
       broadcast({ t: 'move', id: me.id, x, y, f: me.f }, me.id);
       if (me.music) {
         const other = musicConflict(me, players.values());
@@ -845,6 +847,7 @@ wss.on('connection', (ws, req) => {
       me.name = clean(m.name, 24) || me.name;
       if (email) users.save(email, { name: me.name, look: me.look });
       broadcast({ t: 'look', id: me.id, name: me.name, look: me.look }, me.id);
+      if (party.notePlace({ id: me.id, name: me.name, key: partyKey(me), x: me.x, y: me.y })) pushParty();
     } else if (m.t === 'state') {
       me.status = STATUSES.includes(m.status) ? m.status : 'available';
       me.muted = !!m.muted; me.camOff = !!m.camOff; me.micDown = !!m.micDown; me.hasCam = !!m.hasCam;
@@ -996,6 +999,15 @@ wss.on('connection', (ws, req) => {
       else if (m.op === 'clues-reset') reply(party.resetClues(!!me.partyHost));
       else if (m.op === 'find') reply(party.findPresent(self, m.id));
       else if (m.op === 'presents-reset') reply(party.resetPresents(!!me.partyHost));
+      else if (m.op === 'new-game') reply(party.startGame(!!me.partyHost, people));
+      else if (m.op === 'toggle-traitor') reply(party.toggleTraitor(!!me.partyHost, m.key));
+      else if (m.op === 'banish') reply(party.markBanished(!!me.partyHost, m.key));
+      else if (m.op === 'murder') reply(party.markMurdered(!!me.partyHost, m.key));
+      else if (m.op === 'undo') reply(party.undoStatus(!!me.partyHost, m.key));
+      else if (m.op === 'clue-note') reply(party.setClueNote(!!me.partyHost, m.text));
+      else if (m.op === 'round-open') reply(party.openRoundVote(!!me.partyHost, people));
+      else if (m.op === 'round-vote') reply(party.castRoundVote(self, m.target, people));
+      else if (m.op === 'round-reveal') reply(party.revealRoundVote(!!me.partyHost, m.pick, people));
     } else if (m.t === 'music-signal') {
       // A separate call from voice, so music can stay stereo and skip the mic processing.
       // Only relayed when one of the two is actually sharing, and only inside earshot.

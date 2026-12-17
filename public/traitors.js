@@ -112,6 +112,9 @@ export function createParty({
     found: {},
     notice: null, // { text, at } shown once to everyone
     out: {}, // stable key -> { name, reason: 'banished' | 'murdered', shown, role }
+    // The round the host starts from the Party panel. Separate from the older
+    // role list so the room's other games keep their own state.
+    game: null, // { players: {key: {name, traitor}}, status: {key: 'banished'|'murdered'}, clues, vote }
   };
   let timer = null;
   const stopTimer = () => { if (timer) { clearTimer(timer); timer = null; } };
@@ -217,7 +220,104 @@ export function createParty({
       clueLimit: CLUE_LIMIT,
       guessMinutes: Math.round(roundMs / 60000),
       notice: state.notice ? { text: state.notice.text, at: state.notice.at } : null,
+      game: gameView(self, people, host),
     };
+  }
+
+  // One public label. A murder always reads as a murdered Faithful.
+  // A banishment reveals the Traitor flag the host set, or Faithful.
+  function publicStatus(entry, status) {
+    if (status === 'murdered') return 'Faithful (murdered)';
+    if (status === 'banished') return entry.traitor ? 'Traitor' : 'Faithful';
+    return 'Unknown';
+  }
+  function inGame(key) {
+    return !!(state.game && state.game.players[key]);
+  }
+  function isAlive(key) {
+    return inGame(key) && !state.game.status[key];
+  }
+  function rosterName(key, people) {
+    return people.find((p) => p.key === key)?.name || state.game.players[key]?.name || 'Someone who left';
+  }
+  function gameView(self, people, host) {
+    if (!state.game) return null;
+    const players = Object.entries(state.game.players).map(([key, entry]) => {
+      const person = people.find((p) => p.key === key);
+      const row = {
+        key,
+        id: person?.id || null,
+        name: person?.name || entry.name,
+        here: !!person,
+        status: publicStatus(entry, state.game.status[key]),
+      };
+      if (host) row.traitor = !!entry.traitor;
+      return row;
+    });
+    const vote = state.game.vote;
+    let voteView = null;
+    if (vote) {
+      const aliveHere = people.filter((p) => isAlive(p.key));
+      const mine = vote.ballots[self.key] || null;
+      const canVote = !!vote.open && isAlive(self.key);
+      voteView = {
+        open: !!vote.open,
+        canVote,
+        locked: !!mine,
+        choices: vote.open && canVote && !mine
+          ? aliveHere.filter((p) => p.key !== self.key).map((p) => ({ id: p.id, name: p.name }))
+          : [],
+        yourVote: mine ? (people.find((p) => p.key === mine)?.id || null) : null,
+      };
+      if (!vote.open && vote.tally) {
+        voteView.tally = vote.tally.map((row) => ({ ...row, name: rosterName(row.id, people) }));
+      }
+      if (vote.tie?.length) {
+        voteView.tie = vote.tie.map((key) => ({ key, name: rosterName(key, people) }));
+      }
+      if (host) {
+        voteView.ballots = Object.entries(vote.ballots).map(([voterKey, targetKey]) => ({
+          voterName: rosterName(voterKey, people),
+          targetName: rosterName(targetKey, people),
+        }));
+        if (vote.open) {
+          voteView.waiting = aliveHere.filter((p) => !vote.ballots[p.key]).map((p) => ({ id: p.id, name: p.name }));
+        }
+      }
+    }
+    return {
+      on: true,
+      traitorCount: host ? Object.values(state.game.players).filter((p) => p.traitor).length : undefined,
+      players,
+      clues: state.game.clues,
+      vote: voteView,
+    };
+  }
+  function enroll(person) {
+    if (!state.game || !person?.key || !atRoundTable(person.x, person.y)) return false;
+    const cur = state.game.players[person.key];
+    if (!cur) {
+      state.game.players[person.key] = { name: person.name, traitor: false };
+      return true;
+    }
+    if (cur.name !== person.name) { cur.name = person.name; return true; }
+    return false;
+  }
+  // Keeps a saved name fresh when someone is already in the game, wherever they stand.
+  function rememberName(person) {
+    const cur = state.game?.players[person?.key];
+    if (!cur || cur.name === person.name) return false;
+    cur.name = person.name;
+    return true;
+  }
+  function dropFromGameVote(key) {
+    const vote = state.game?.vote;
+    if (!vote?.open) return;
+    delete vote.ballots[key];
+    for (const k of Object.keys(vote.ballots)) if (vote.ballots[k] === key) delete vote.ballots[k];
+  }
+  function cleanNote(s) {
+    return String(s ?? '').replace(/\r\n/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim().slice(0, 4000);
   }
 
   return {
@@ -227,6 +327,104 @@ export function createParty({
         delete state.vote.ballots[id];
         for (const k of Object.keys(state.vote.ballots)) if (state.vote.ballots[k] === id) delete state.vote.ballots[k];
       }
+    },
+    // Called on every move and on joining. Adds someone who steps into the
+    // circle after a game has started. Walking back out does not remove them.
+    notePlace(person) {
+      if (!state.game || !person?.key) return false;
+      return enroll(person) || rememberName(person);
+    },
+    startGame(host, people) {
+      if (!host) return fail('Only the host can do that.');
+      state.game = { players: {}, status: {}, clues: '', vote: null };
+      for (const p of people || []) enroll(p);
+      return ok();
+    },
+    toggleTraitor(host, key) {
+      if (!host) return fail('Only the host can do that.');
+      if (!state.game) return fail('Start a game first.');
+      const entry = state.game.players[key];
+      if (!entry) return fail('They are not in this game.');
+      if (state.game.status[key]) return fail('They are already out.');
+      entry.traitor = !entry.traitor;
+      return ok();
+    },
+    markBanished(host, key) {
+      if (!host) return fail('Only the host can do that.');
+      if (!inGame(key)) return fail('They are not in this game.');
+      if (state.game.status[key]) return fail('They are already out.');
+      state.game.status[key] = 'banished';
+      dropFromGameVote(key);
+      return ok();
+    },
+    markMurdered(host, key) {
+      if (!host) return fail('Only the host can do that.');
+      if (!inGame(key)) return fail('They are not in this game.');
+      if (state.game.status[key]) return fail('They are already out.');
+      state.game.status[key] = 'murdered';
+      dropFromGameVote(key);
+      return ok();
+    },
+    undoStatus(host, key) {
+      if (!host) return fail('Only the host can do that.');
+      if (!inGame(key)) return fail('They are not in this game.');
+      if (!state.game.status[key]) return fail('They are not out.');
+      delete state.game.status[key];
+      return ok();
+    },
+    setClueNote(host, text) {
+      if (!host) return fail('Only the host can do that.');
+      if (!state.game) return fail('Start a game first.');
+      state.game.clues = cleanNote(text);
+      return ok();
+    },
+    openRoundVote(host, people) {
+      if (!host) return fail('Only the host can do that.');
+      if (!state.game) return fail('Start a game first.');
+      if (state.game.vote?.open) return fail('A vote is already open.');
+      if (state.game.vote?.tie?.length) return fail('Choose who is banished from the tie.');
+      const alive = (people || []).filter((p) => isAlive(p.key));
+      if (alive.length < 2) return fail('Need at least two players still in.');
+      state.game.vote = { open: true, ballots: {}, tally: null, tie: null };
+      return ok();
+    },
+    castRoundVote(player, targetId, people) {
+      const vote = state.game?.vote;
+      if (!vote?.open) return fail('No vote is open.');
+      if (!isAlive(player.key)) return fail('You are out of this round.');
+      if (targetId === player.id) return fail('Vote for someone else.');
+      const target = (people || []).find((p) => p.id === targetId);
+      if (!target || target.key === player.key || !isAlive(target.key)) return fail('That person is not on the ballot.');
+      vote.ballots[player.key] = target.key;
+      return ok();
+    },
+    revealRoundVote(host, pickKey, people) {
+      if (!host) return fail('Only the host can do that.');
+      if (!state.game) return fail('Start a game first.');
+      const vote = state.game.vote;
+      if (!vote) return fail('No vote is open.');
+      if (vote.tie?.length) {
+        if (!pickKey || !vote.tie.includes(pickKey)) return fail('Choose who is banished from the tie.');
+        if (!isAlive(pickKey)) return fail('They are already out.');
+        state.game.status[pickKey] = 'banished';
+        vote.tie = null;
+        vote.banishedKey = pickKey;
+        return ok();
+      }
+      if (!vote.open) return fail('No vote is open.');
+      if (!Object.keys(vote.ballots).length) return fail('Nobody has voted yet.');
+      const rows = tallyVotes(vote.ballots, null);
+      vote.open = false;
+      vote.tally = rows;
+      const topVotes = rows[0].votes;
+      const top = rows.filter((row) => row.votes === topVotes).map((row) => row.id);
+      if (top.length > 1) {
+        vote.tie = top;
+        return ok();
+      }
+      if (isAlive(top[0])) state.game.status[top[0]] = 'banished';
+      vote.banishedKey = top[0];
+      return ok();
     },
     setRoles(host, assignments, people) {
       if (!host) return fail('Only the host can do that.');

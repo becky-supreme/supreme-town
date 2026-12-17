@@ -490,3 +490,148 @@ test('the server keeps roles private and ignores a player who is not the host', 
     server.stop();
   }
 });
+
+test('a new game joins the circle, keeps traitors private, and banishes on the reveal', () => {
+  const game = createParty({ random: () => 0, now: () => 1_000 });
+  const seats = CHAIRS.filter((c) => c.y > 300 && inTableCircle(c.x + 0.5, c.y + 0.5));
+  const far = { x: HALL_SPOTS[0].x + 0.5, y: HALL_SPOTS[0].y + 0.5 };
+  assert.equal(atRoundTable(far.x, far.y), false);
+  const alex = person('alex', 'Alex', seats[0].x + 0.5, seats[0].y + 0.5, 'ka');
+  const blair = person('blair', 'Blair', seats[1].x + 0.5, seats[1].y + 0.5, 'kb');
+  const dee = person('dee', 'Dee', seats[2].x + 0.5, seats[2].y + 0.5, 'kd');
+  const cam = person('cam', 'Cam', far.x, far.y, 'kc');
+  const people = () => [alex, blair, dee, cam];
+  assert.match(game.startGame(false, people()).error, /host/);
+  assert.equal(game.startGame(true, people()).ok, true);
+  const started = game.view(alex, people()).game;
+  assert.deepEqual(started.players.map((p) => p.name), ['Alex', 'Blair', 'Dee']);
+  assert.equal(game.notePlace(cam), false);
+  cam.x = seats[3].x + 0.5;
+  cam.y = seats[3].y + 0.5;
+  assert.equal(game.notePlace(cam), true);
+  cam.x = far.x;
+  cam.y = far.y;
+  assert.equal(game.notePlace(cam), false);
+  assert.deepEqual(game.view(alex, people()).game.players.map((p) => p.name), ['Alex', 'Blair', 'Dee', 'Cam']);
+
+  assert.equal(game.toggleTraitor(false, 'ka').ok, false);
+  assert.equal(game.toggleTraitor(true, 'ka').ok, true);
+  assert.equal(game.toggleTraitor(true, 'kb').ok, true);
+  assert.equal(game.toggleTraitor(true, 'kc').ok, true);
+  const host = game.view({ ...alex, host: true }, people());
+  assert.equal(host.game.traitorCount, 3);
+  assert.equal(host.game.players.find((p) => p.key === 'ka').traitor, true);
+  assert.equal(host.game.players.find((p) => p.key === 'kd').traitor, false);
+  const hidden = game.view(blair, people());
+  assert.equal(hidden.game.traitorCount, undefined);
+  assert.equal(hidden.game.players.every((p) => !Object.hasOwn(p, 'traitor')), true);
+  assert.equal(JSON.stringify(hidden.game).toLowerCase().includes('traitor'), false);
+
+  assert.equal(game.markMurdered(true, 'kc').ok, true);
+  assert.equal(game.view(blair, people()).game.players.find((p) => p.key === 'kc').status, 'Faithful (murdered)');
+  assert.equal(game.view({ ...alex, host: true }, people()).game.players.find((p) => p.key === 'kc').traitor, true);
+  assert.equal(JSON.stringify(game.view(dee, people()).game).toLowerCase().includes('traitor'), false);
+  assert.equal(game.markBanished(true, 'kb').ok, true);
+  assert.equal(game.view(dee, people()).game.players.find((p) => p.key === 'kb').status, 'Traitor');
+  assert.equal(game.undoStatus(true, 'kb').ok, true);
+  assert.equal(game.view(dee, people()).game.players.find((p) => p.key === 'kb').status, 'Unknown');
+  assert.equal(game.view({ ...alex, host: true }, people()).game.players.find((p) => p.key === 'kb').traitor, true);
+  assert.equal(JSON.stringify(game.view(dee, people()).game).toLowerCase().includes('traitor'), false);
+  assert.equal(game.markBanished(true, 'kd').ok, true);
+  assert.equal(game.view(alex, people()).game.players.find((p) => p.key === 'kd').status, 'Faithful');
+  assert.equal(game.undoStatus(false, 'kd').ok, false);
+  assert.equal(game.undoStatus(true, 'kd').ok, true);
+
+  assert.match(game.setClueNote(false, 'nope').error, /host/);
+  assert.equal(game.setClueNote(true, 'the wine\nsecond line').ok, true);
+  assert.equal(game.view(cam, people()).game.clues, 'the wine\nsecond line');
+  assert.equal(game.setClueNote(false, 'changed').ok, false);
+  assert.equal(game.view(cam, people()).game.clues, 'the wine\nsecond line');
+
+  assert.equal(game.openRoundVote(false, people()).ok, false);
+  assert.equal(game.openRoundVote(true, people()).ok, true);
+  assert.equal(game.castRoundVote(alex, dee.id, people()).ok, true);
+  assert.equal(game.castRoundVote(blair, dee.id, people()).ok, true);
+  assert.equal(game.revealRoundVote(true, null, people()).ok, true);
+  const revealed = game.view(blair, people()).game;
+  assert.equal(revealed.players.find((p) => p.key === 'kd').status, 'Faithful');
+  assert.equal(revealed.vote.tally.find((row) => row.name === 'Dee').votes, 2);
+  assert.equal(revealed.vote.tie, undefined);
+  assert.equal(revealed.vote.ballots, undefined);
+  assert.equal(game.view({ ...alex, host: true }, people()).game.vote.ballots.length, 2);
+  assert.equal(game.undoStatus(true, 'kd').ok, true);
+
+  assert.equal(game.openRoundVote(true, people()).ok, true);
+  const ballot = game.view(alex, people()).game.vote;
+  assert.deepEqual(ballot.choices.map((c) => c.name).sort(), ['Blair', 'Dee']);
+  assert.equal(ballot.ballots, undefined);
+  assert.equal(game.castRoundVote(alex, alex.id, people()).ok, false);
+  assert.equal(game.castRoundVote(cam, blair.id, people()).ok, false);
+  assert.equal(game.castRoundVote(alex, blair.id, people()).ok, true);
+  assert.equal(game.castRoundVote(blair, alex.id, people()).ok, true);
+  const locked = game.view(alex, people()).game.vote;
+  assert.equal(locked.locked, true);
+  assert.deepEqual(locked.choices, []);
+  assert.equal(locked.tally, undefined);
+  assert.equal(locked.ballots, undefined);
+  const progress = game.view({ ...alex, host: true }, people()).game.vote;
+  assert.equal(progress.ballots.length, 2);
+  assert.equal(progress.waiting.some((p) => p.id === 'dee'), true);
+  assert.equal(game.revealRoundVote(false, null, people()).ok, false);
+  assert.equal(game.revealRoundVote(true, null, people()).ok, true);
+  const tied = game.view(dee, people()).game;
+  assert.equal(tied.players.find((p) => p.key === 'ka').status, 'Unknown');
+  assert.equal(tied.players.find((p) => p.key === 'kb').status, 'Unknown');
+  assert.deepEqual(tied.vote.tie.map((p) => p.name).sort(), ['Alex', 'Blair']);
+  assert.equal(tied.vote.tally.find((row) => row.name === 'Alex').votes, 1);
+  assert.equal(tied.vote.ballots, undefined);
+  assert.match(game.revealRoundVote(true, 'kd', people()).error, /tie/);
+  assert.equal(game.revealRoundVote(true, 'kb', people()).ok, true);
+  assert.equal(game.view(dee, people()).game.players.find((p) => p.key === 'kb').status, 'Traitor');
+  assert.equal(game.view(dee, people()).game.players.find((p) => p.key === 'ka').status, 'Unknown');
+  assert.equal(game.view(dee, people()).game.vote.tally.length, 2);
+
+  blair.x = far.x; blair.y = far.y;
+  dee.x = far.x; dee.y = far.y;
+  assert.equal(game.startGame(true, people()).ok, true);
+  const fresh = game.view({ ...alex, host: true }, people()).game;
+  assert.deepEqual(fresh.players.map((p) => p.name), ['Alex']);
+  assert.equal(fresh.players[0].traitor, false);
+  assert.equal(fresh.players[0].status, 'Unknown');
+  assert.equal(fresh.clues, '');
+  assert.equal(fresh.vote, null);
+  assert.match(game.openRoundVote(true, people()).error, /two/);
+});
+
+test('the server shares a new game with everyone and keeps the host tools private', async () => {
+  const server = start(39223);
+  try {
+    await server.ready;
+    const alex = await join(39223, 'Alex', server.output);
+    const blair = await join(39223, 'Blair', server.output);
+    alex.send({ t: 'traitors', op: 'host', code: 'party' });
+    await waitFor(alex, (m) => m.t === 'traitors' && m.view?.host);
+    blair.send({ t: 'traitors', op: 'new-game' });
+    const blocked = await waitFor(blair, (m) => m.t === 'traitors-error');
+    assert.match(blocked.error, /host/);
+    alex.send({ t: 'traitors', op: 'new-game' });
+    const mine = await waitFor(alex, (m) => m.t === 'traitors' && m.view?.game?.on);
+    assert.equal(mine.view.game.traitorCount, 0);
+    const theirs = await waitFor(blair, (m) => m.t === 'traitors' && m.view?.game?.on);
+    assert.equal(theirs.view.game.traitorCount, undefined);
+    assert.equal(theirs.view.host, false);
+    alex.send({ t: 'traitors', op: 'clue-note', text: 'look under the tree\nthen the bar' });
+    const shared = await waitFor(blair, (m) => m.t === 'traitors' && m.view?.game?.clues);
+    assert.equal(shared.view.game.clues, 'look under the tree\nthen the bar');
+    blair.send({ t: 'traitors', op: 'clue-note', text: 'nope' });
+    const denied = await waitFor(blair, (m) => m.t === 'traitors-error');
+    assert.match(denied.error, /host/);
+    blair.send({ t: 'traitors', op: 'round-open' });
+    const noVote = await waitFor(blair, (m) => m.t === 'traitors-error' && /host/.test(m.error));
+    assert.match(noVote.error, /host/);
+    alex.ws.close();
+    blair.ws.close();
+  } finally {
+    server.stop();
+  }
+});

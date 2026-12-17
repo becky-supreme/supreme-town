@@ -198,8 +198,23 @@ function applyParty(view) {
     toast(`${who} has the parcel. Their next vote counts as 2.`);
   }
   if (!prev.vote?.open && view.vote?.open) toast('Banishment vote is open. Sit at the Round Table to vote.');
+  if (!prev.game?.vote?.open && view.game?.vote?.open) {
+    toast('Vote is open.');
+    setGallery(true);
+  }
   if (!prev.voting && view.voting) setGallery(true);
-  document.body.classList.toggle('voting', !!view.vote?.open);
+  document.body.classList.toggle('voting', !!(view.vote?.open || view.game?.vote?.open));
+  if (prev.game?.on && view.game?.on) {
+    const seen = new Set(prev.game.players.map((p) => p.key));
+    for (const p of view.game.players) {
+      if (!seen.has(p.key)) toast(`${p.name} joined the game.`);
+      const old = prev.game.players.find((q) => q.key === p.key);
+      if (old && old.status !== p.status) toast(`${p.name}: ${p.status}`);
+    }
+  }
+  if (view.game?.vote?.tie?.length && !prev.game?.vote?.tie?.length) {
+    toast(`Tie: ${view.game.vote.tie.map((p) => p.name).join(', ')}.`);
+  }
   const prevOut = new Map((prev.out || []).map((p) => [p.id, p]));
   for (const p of view.out || []) {
     if (!prevOut.has(p.id)) toast(`${p.name} is out.`);
