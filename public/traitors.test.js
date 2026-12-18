@@ -12,6 +12,7 @@ import {
 } from './traitors-map.js';
 import { viewFog } from './view-fog.js';
 import { createParty, codeOk, emailIsHost, tallyVotes, buildRoute, parcelDurationMs, parcelHops, PARCEL_HOP_MS, PARCEL_MIN_MS, PARCEL_MAX_MS, DEFAULT_FOREHEADS } from './traitors.js';
+import { lockedVoteNotice } from './traitors-ui.js';
 
 const person = (id, name, x, y, key = id) => ({ id, name, key, x, y, host: false });
 
@@ -431,6 +432,27 @@ test('the parcel double vote counts on the round-table ballot and is used once',
   const again = game.view(blair, people).game.vote.tally;
   assert.equal(again.find((row) => row.name === 'Blair').votes, 1);
   assert.equal(again.find((row) => row.name === 'Alex').votes, 1);
+});
+
+test('a closed locked-vote box stays shut until the next round', () => {
+  let note = { roundOpen: false, dismissed: false };
+  note = lockedVoteNotice(note, { open: true, locked: false, host: false });
+  assert.equal(note.showLocked, false);
+  note = lockedVoteNotice(note, { open: true, locked: true, host: false });
+  assert.equal(note.showLocked, true);
+  note = { ...note, dismissed: true };
+  note = lockedVoteNotice(note, { open: true, locked: true, host: false });
+  assert.equal(note.showLocked, false);
+  note = lockedVoteNotice(note, { open: true, locked: true, host: false });
+  assert.equal(note.showLocked, false);
+  note = lockedVoteNotice(note, { open: false, locked: true, host: false });
+  assert.equal(note.showLocked, false);
+  assert.equal(note.roundOpen, false);
+  note = lockedVoteNotice(note, { open: true, locked: true, host: false });
+  assert.equal(note.showLocked, true);
+  assert.equal(note.dismissed, false);
+  const host = lockedVoteNotice({ roundOpen: false, dismissed: false }, { open: true, locked: true, host: true });
+  assert.equal(host.showLocked, false);
 });
 
 test('host code and email allowlist', () => {

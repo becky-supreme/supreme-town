@@ -3,6 +3,19 @@
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
+// The locked-vote box can be closed for the rest of this open round.
+// A later round starts open again. Reveal is a different box, so it ignores this.
+export function lockedVoteNotice(prev, vote) {
+  const open = !!vote?.open;
+  const fresh = open && !prev?.roundOpen;
+  const dismissed = fresh ? false : !!prev?.dismissed;
+  return {
+    roundOpen: open,
+    dismissed,
+    showLocked: open && !!vote?.locked && !vote?.host && !dismissed,
+  };
+}
+
 function clockText(endsAt, now) {
   if (!endsAt) return '';
   const left = Math.ceil((endsAt - now) / 1000);
@@ -57,6 +70,9 @@ export function createPartyUI({ send, getMe, getPlayers, atTable }) {
     #voteBar .names { display: flex; flex-wrap: wrap; gap: 6px; }
     #voteBar button { border: 1px solid #4a3040; background: #2a2030; color: #f6efe2; border-radius: 999px; padding: 8px 12px; font-weight: 700; }
     #voteBar button.primary { background: #6e1020; border-color: #c9a227; }
+    #voteBar .barhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    #voteBar button.x { min-width: 40px; min-height: 40px; padding: 0; font-size: 22px; line-height: 1; }
+    #voteBar button.close { font-size: 16px; padding: 10px 14px; }
   `;
   document.head.append(style);
 
@@ -102,6 +118,7 @@ export function createPartyUI({ send, getMe, getPlayers, atTable }) {
   statusBtn.onclick = () => statusPanel.classList.toggle('open');
 
   let view = null;
+  let lockNote = { roundOpen: false, dismissed: false };
   const me = () => getMe();
   const players = () => [...getPlayers().values()];
   const nameOf = (id) => players().find((p) => p.id === id)?.name || 'Someone';
@@ -144,11 +161,27 @@ export function createPartyUI({ send, getMe, getPlayers, atTable }) {
     renderVoteBar(mine);
   }
 
+  function dismissLocked() {
+    lockNote = { roundOpen: true, dismissed: true };
+    voteBar.hidden = true;
+    voteBar.innerHTML = '';
+  }
+  function wireLockedClose() {
+    voteBar.querySelectorAll('[data-close-vote]').forEach((b) => { b.onclick = () => dismissLocked(); });
+  }
+  addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || voteBar.hidden || !voteBar.querySelector('[data-close-vote]')) return;
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    dismissLocked();
+  });
+
   function renderVoteBar(mine) {
     if (view?.game?.vote && (view.game.vote.open || view.game.vote.tally || view.game.vote.tie)) {
       renderRoundVote(mine, view.game.vote);
       return;
     }
+    lockNote = lockedVoteNotice(lockNote, { open: false });
     const vote = view?.vote;
     if (!vote?.open) { voteBar.hidden = true; voteBar.innerHTML = ''; return; }
     if (!view.host && vote.locked) {
@@ -179,6 +212,12 @@ export function createPartyUI({ send, getMe, getPlayers, atTable }) {
   }
 
   function renderRoundVote(mine, vote) {
+    lockNote = lockedVoteNotice(lockNote, { open: vote.open, locked: vote.locked, host: !!view.host });
+    if (vote.open && !view.host && vote.locked && !lockNote.showLocked) {
+      voteBar.hidden = true;
+      voteBar.innerHTML = '';
+      return;
+    }
     const bits = ['<b>Vote</b>'];
     const tallyLine = vote.tally?.length
       ? `<p>${vote.tally.map((row) => `${esc(row.name)}: ${row.votes}`).join(' · ')}</p>`
@@ -208,7 +247,8 @@ export function createPartyUI({ send, getMe, getPlayers, atTable }) {
       if (!view.host && vote.locked) {
         voteBar.hidden = false;
         const bonus = view.doubleId === mine.id ? '<p>Your vote counts as 2.</p>' : '';
-        voteBar.innerHTML = `<b>Your vote is locked in</b>${bonus}`;
+        voteBar.innerHTML = `<div class="barhead"><b>Your vote is locked in</b><button type="button" class="x" data-close-vote aria-label="Close">×</button></div>${bonus}<button type="button" class="close" data-close-vote>Close</button>`;
+        wireLockedClose();
         return;
       }
     } else {
