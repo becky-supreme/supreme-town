@@ -10,7 +10,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { DESKS, SPAWNS, W, H, ITEMS, RIDES, staticObjects, spatiallyNear, SIGNAL_SLACK, DECOR_AREAS, decorAreaAt, CHAIRS } from './public/world.js';
-import { guessGroup, inTableCircle, nearPillar, traitorsZone, SPECTATOR_SPOTS } from './public/traitors-map.js';
+import { guessGroup, inTableCircle, nearPillar, traitorsZone } from './public/traitors-map.js';
 import { musicConflict } from './public/music-rules.js';
 import { confettiBroadcast } from './public/confetti.js';
 import { PRESETS, BANK, presetFromPrompt, sanitiseDesign } from './public/presets.js';
@@ -972,7 +972,7 @@ wss.on('connection', (ws, req) => {
       else if (m.op === 'guess-time') reply(party.setRoundMinutes(!!me.partyHost, m.minutes));
       else if (m.op === 'summon') {
         const seats = CHAIRS.filter((c) => inTableCircle(c.x + 0.5, c.y + 0.5));
-        const result = party.summon(!!me.partyHost, people, seats, SPECTATOR_SPOTS);
+        const result = party.summon(!!me.partyHost, people, seats);
         if (result?.ok) {
           for (const move of result.moves) {
             const p = players.get(move.id);
@@ -980,6 +980,7 @@ wss.on('connection', (ws, req) => {
             const i = Math.floor(move.x), j = Math.floor(move.y);
             if (!insideMap(i, j) || solidTiles.has(`${i},${j}`)) continue;
             p.x = move.x; p.y = move.y; p.f = move.f || p.f; p.ride = null; p.moveBudget = 4;
+            party.notePlace({ id: p.id, name: p.name, key: partyKey(p), x: p.x, y: p.y });
             if (p.ws.readyState === 1) p.ws.send(JSON.stringify({ t: 'pos', x: p.x, y: p.y, f: p.f, summon: true }));
             broadcast({ t: 'move', id: p.id, x: p.x, y: p.y, f: p.f, jump: true }, p.id);
             publishState(p, p.id);

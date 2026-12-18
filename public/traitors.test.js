@@ -269,33 +269,32 @@ test('Who Am I defaults to the seven names, and the host can edit or reshuffle t
   assert.equal(JSON.stringify(quiet.view({ id: 'o', name: 'Other', key: 'o', x: pillar.x + 0.5, y: pillar.y + 1.5 }, [host])).includes('Nope'), false);
 });
 
-test('summon seats people with a role and stands the banished player beside the table', () => {
+test('summon seats everyone at the round table and leaves the game as it is', () => {
   const game = createParty({ now: () => 10_000 });
   const seats = CHAIRS.filter((c) => c.y > 300 && inTableCircle(c.x + 0.5, c.y + 0.5));
-  const host = person('host', 'Host', 2.5, 12.5, 'kh');
+  const host = person('host', 'Host', 20.5, 10.5, 'kh');
   const fay = person('fay', 'Fay', 0.5, 32.5, 'kf');
-  const tia = person('tia', 'Tia', GROUP_SPOTS[0].x + 0.5, GROUP_SPOTS[0].y + 0.5, 'kt');
-  const sol = person('sol', 'Sol', HANGOUT_SPOTS[0].x + 0.5, HANGOUT_SPOTS[0].y + 0.5, 'ks');
-  const bea = person('bea', 'Bea', 40.5, 35.5, 'kb');
-  const una = person('una', 'Una', 20.5, 10.5, 'ku');
-  const people = [host, fay, tia, sol, bea, una];
-  assert.match(game.summon(false, people, seats, SPECTATOR_SPOTS).error, /host/);
-  assert.match(game.summon(true, people, seats, SPECTATOR_SPOTS).error, /role/);
-  game.setRoles(true, { fay: 'faithful', tia: 'traitor', sol: 'faithful', bea: 'traitor', host: 'faithful' }, people);
-  assert.equal(game.setOut(true, 'bea', 'banished', people).ok, true);
-  assert.equal(game.setOut(true, 'sol', 'murdered', people).ok, true);
-  fay.x = 0.5; fay.y = 32.5;
-  tia.x = GROUP_SPOTS[3].x + 0.5; tia.y = GROUP_SPOTS[3].y + 0.5;
-  sol.x = HANGOUT_SPOTS[1].x + 0.5; sol.y = HANGOUT_SPOTS[1].y + 0.5;
+  const tia = person('tia', 'Tia', GROUP_SPOTS[3].x + 0.5, GROUP_SPOTS[3].y + 0.5, 'kt');
+  const bea = person('bea', 'Bea', 58.5, 42.5, 'kb');
+  const una = person('una', 'Una', seats[0].x + 0.5, seats[0].y + 0.5, 'ku');
+  const people = [host, fay, tia, bea, una];
+  assert.match(game.summon(false, people, seats).error, /host/);
+  bea.x = seats[1].x + 0.5; bea.y = seats[1].y + 0.5;
+  assert.equal(game.startGame(true, [una, bea]).ok, true);
+  assert.equal(game.toggleTraitor(true, 'kb').ok, true);
+  assert.equal(game.markBanished(true, 'kb').ok, true);
   bea.x = 58.5; bea.y = 42.5;
-  host.x = 20.5; host.y = 10.5;
-  una.x = seats[0].x + 0.5; una.y = seats[0].y + 0.5;
-  const result = game.summon(true, people, seats, SPECTATOR_SPOTS);
+  const before = game.view({ ...host, host: true }, people).game;
+  assert.equal(before.players.find((p) => p.key === 'kb').status, 'Traitor');
+  assert.equal(before.players.find((p) => p.key === 'kb').traitor, true);
+  assert.equal(before.players.some((p) => p.key === 'kf'), false);
+
+  const result = game.summon(true, people, seats);
   assert.equal(result.ok, true, result.error);
   const byId = new Map(result.moves.map((m) => [m.id, m]));
   assert.equal(byId.has('una'), false);
-  const used = new Set();
-  for (const id of ['host', 'fay', 'tia']) {
+  const used = new Set([`${seats[0].x},${seats[0].y}`]);
+  for (const id of ['host', 'fay', 'tia', 'bea']) {
     const m = byId.get(id);
     assert.equal(m.kind, 'seat');
     assert.equal(inTableCircle(m.x, m.y), true);
@@ -303,21 +302,20 @@ test('summon seats people with a role and stands the banished player beside the 
     const tile = `${Math.floor(m.x)},${Math.floor(m.y)}`;
     assert.equal(used.has(tile), false);
     used.add(tile);
-    assert.notEqual(tile, `${seats[0].x},${seats[0].y}`);
+    const who = people.find((p) => p.id === id);
+    who.x = m.x; who.y = m.y;
+    game.notePlace(who);
   }
-  const watchers = ['bea', 'sol'].map((id) => byId.get(id));
-  const watchTiles = new Set();
-  for (const watch of watchers) {
-    assert.equal(watch.kind, 'spectator');
-    assert.equal(inTableCircle(watch.x, watch.y), false);
-    assert.equal(inDungeon(watch.x, watch.y), true);
-    assert.equal(wearingCloak(watch.x, watch.y), true);
-    assert.equal(seats.some((s) => s.x === Math.floor(watch.x) && s.y === Math.floor(watch.y)), false);
-    watchTiles.add(`${Math.floor(watch.x)},${Math.floor(watch.y)}`);
-  }
-  assert.equal(watchTiles.size, 2);
+  const after = game.view({ ...una, host: true }, people).game;
+  assert.equal(after.players.find((p) => p.key === 'kb').status, 'Traitor');
+  assert.equal(after.players.find((p) => p.key === 'kb').traitor, true);
+  assert.equal(after.players.find((p) => p.key === 'kf').status, 'Unknown');
+  assert.equal(after.players.find((p) => p.key === 'kf').traitor, false);
+  assert.equal(after.vote, null);
+  const hidden = game.view(fay, people).game;
+  assert.equal(hidden.players.every((p) => !Object.hasOwn(p, 'traitor')), true);
   assert.equal(game.view(una, people).notice.text, 'The Round Table is called');
-  assert.match(game.summon(true, people, seats.slice(0, 2), SPECTATOR_SPOTS).error, /chair/);
+  assert.match(game.summon(true, people, seats.slice(0, 2)).error, /chair/);
 });
 
 test('Who Am I starts at 5 minutes and the host can change it', () => {
