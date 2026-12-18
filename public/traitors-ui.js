@@ -113,7 +113,7 @@ export function createPartyUI({ send, getMe, getPlayers, atTable }) {
     statusBtn.hidden = !mine;
     statusBtn.style.top = host ? '116px' : '78px';
     if (!host) panel.classList.remove('open');
-    btn.classList.toggle('on', !!(view?.game?.vote?.open || view?.game?.vote?.tie));
+    btn.classList.toggle('on', !!(view?.game?.vote?.open || view?.game?.vote?.tie || view?.parcel?.running));
     statusBtn.classList.toggle('on', !!view?.game?.on);
     if (!view || !mine) { role.hidden = clock.hidden = banner.hidden = tally.hidden = true; return; }
     const found = view.presents?.found?.length || 0;
@@ -192,6 +192,7 @@ export function createPartyUI({ send, getMe, getPlayers, atTable }) {
     } else if (!vote.open && vote.tally?.length) {
       bits.push(tallyLine);
     } else if (vote.open) {
+      if (view.doubleId === mine.id) bits.push('<p>Your vote counts as 2.</p>');
       if (vote.canVote && !vote.locked) {
         bits.push('<p>Click a name.</p>');
         bits.push(`<div class="names">${(vote.choices || []).map((p) => `<button type="button" data-round="${esc(p.id)}">${esc(p.name)}</button>`).join('')}</div>`);
@@ -206,7 +207,8 @@ export function createPartyUI({ send, getMe, getPlayers, atTable }) {
       if (!view.host && !vote.canVote) { voteBar.hidden = true; voteBar.innerHTML = ''; return; }
       if (!view.host && vote.locked) {
         voteBar.hidden = false;
-        voteBar.innerHTML = '<b>Your vote is locked in</b>';
+        const bonus = view.doubleId === mine.id ? '<p>Your vote counts as 2.</p>' : '';
+        voteBar.innerHTML = `<b>Your vote is locked in</b>${bonus}`;
         return;
       }
     } else {
@@ -251,6 +253,7 @@ export function createPartyUI({ send, getMe, getPlayers, atTable }) {
     if (hostBtn) hostBtn.onclick = () => send({ t: 'traitors', op: 'host', code: statusBody.querySelector('#partyCode')?.value || '' });
 
     if (!view.host) { body.innerHTML = ''; return; }
+    const parcel = '<button type="button" class="big" id="partyParcel">Pass the parcel</button>';
     const bits = ['<button type="button" class="big primary" id="partyNew">Start New Game</button>'];
     if (game?.on) {
       bits.push(`<p class="count">Traitors: ${game.traitorCount}/2</p>`);
@@ -270,15 +273,18 @@ export function createPartyUI({ send, getMe, getPlayers, atTable }) {
         bits.push(`<p>Tie: ${esc(game.vote.tie.map((p) => p.name).join(', '))}.</p>`);
         bits.push(`<div class="row">${game.vote.tie.map((p) => `<button type="button" class="primary" data-pick="${esc(p.key)}">Banish ${esc(p.name)}</button>`).join('')}</div>`);
       }
+      bits.push('<p>It moves around the circle, then one vote counts as 2.</p>');
+      bits.push(parcel);
       bits.push(`<textarea id="partyClues" maxlength="4000" placeholder="Clues">${esc(game.clues || '')}</textarea>`);
       bits.push('<button type="button" class="big" id="partyClueSave">Save</button>');
-    }
+    } else bits.push(parcel);
     body.innerHTML = bits.join('');
     body.querySelector('#partyNew')?.addEventListener('click', () => send({ t: 'traitors', op: 'new-game' }));
     body.querySelectorAll('[data-traitor]').forEach((b) => { b.onclick = () => send({ t: 'traitors', op: 'toggle-traitor', key: b.dataset.traitor }); });
     body.querySelectorAll('[data-banish]').forEach((b) => { b.onclick = () => send({ t: 'traitors', op: 'banish', key: b.dataset.banish }); });
     body.querySelectorAll('[data-murder]').forEach((b) => { b.onclick = () => send({ t: 'traitors', op: 'murder', key: b.dataset.murder }); });
     body.querySelectorAll('[data-undo]').forEach((b) => { b.onclick = () => send({ t: 'traitors', op: 'undo', key: b.dataset.undo }); });
+    body.querySelector('#partyParcel')?.addEventListener('click', () => send({ t: 'traitors', op: 'parcel' }));
     body.querySelector('#partyVote')?.addEventListener('click', () => send({ t: 'traitors', op: 'round-open' }));
     body.querySelector('#partyReveal')?.addEventListener('click', () => send({ t: 'traitors', op: 'round-reveal' }));
     body.querySelectorAll('[data-pick]').forEach((b) => { b.onclick = () => send({ t: 'traitors', op: 'round-reveal', pick: b.dataset.pick }); });

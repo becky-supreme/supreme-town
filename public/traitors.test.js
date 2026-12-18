@@ -396,6 +396,45 @@ test('the parcel grants one double vote and a present can only be found once', (
   assert.equal(game.view(near, [near]).presents.found.length, 0);
 });
 
+test('the parcel double vote counts on the round-table ballot and is used once', () => {
+  let queued = null;
+  const game = createParty({
+    schedule: (fn) => { queued = fn; return 1; },
+    clearTimer: () => { queued = null; },
+    random: () => 0,
+  });
+  const seats = CHAIRS.filter((c) => c.y > 300 && inTableCircle(c.x + 0.5, c.y + 0.5));
+  const alex = person('alex', 'Alex', seats[0].x + 0.5, seats[0].y + 0.5, 'ka');
+  const blair = person('blair', 'Blair', seats[1].x + 0.5, seats[1].y + 0.5, 'kb');
+  const people = [alex, blair];
+  assert.match(game.startParcel(false, people).error, /host/);
+  assert.equal(game.startGame(true, people).ok, true);
+  assert.equal(game.startParcel(true, people).ok, true);
+  assert.match(game.openRoundVote(true, people).error, /parcel/);
+  let guard = 0;
+  while (queued && guard < 120) { const fn = queued; queued = null; fn(); guard++; }
+  assert.equal(game.view(alex, people).doubleId, 'alex');
+  assert.equal(game.view(blair, people).game.players.every((p) => !Object.hasOwn(p, 'traitor')), true);
+  assert.equal(game.openRoundVote(true, people).ok, true);
+  assert.match(game.startParcel(true, people).error, /vote/);
+  assert.equal(game.castRoundVote(alex, blair.id, people).ok, true);
+  assert.equal(game.castRoundVote(blair, alex.id, people).ok, true);
+  assert.equal(game.revealRoundVote(true, null, people).ok, true);
+  const shown = game.view(blair, people);
+  assert.equal(shown.doubleId, null);
+  assert.equal(shown.game.vote.tally.find((row) => row.name === 'Blair').votes, 2);
+  assert.equal(shown.game.vote.tally.find((row) => row.name === 'Alex').votes, 1);
+  assert.equal(shown.game.players.find((p) => p.key === 'kb').status, 'Faithful');
+  assert.equal(game.undoStatus(true, 'kb').ok, true);
+  assert.equal(game.openRoundVote(true, people).ok, true);
+  assert.equal(game.castRoundVote(alex, blair.id, people).ok, true);
+  assert.equal(game.castRoundVote(blair, alex.id, people).ok, true);
+  assert.equal(game.revealRoundVote(true, null, people).ok, true);
+  const again = game.view(blair, people).game.vote.tally;
+  assert.equal(again.find((row) => row.name === 'Blair').votes, 1);
+  assert.equal(again.find((row) => row.name === 'Alex').votes, 1);
+});
+
 test('host code and email allowlist', () => {
   assert.equal(codeOk('party', 'party'), true);
   assert.equal(codeOk('Party', 'party'), false);

@@ -114,9 +114,10 @@ How the host runs the evening:
 3. **Traitors.** The host clicks a name to mark or unmark a Traitor. The panel shows **Traitors: x/2**. Two is the usual number, and the game does not block any other count. Only the host sees who was picked. Everyone else's list says Unknown.
 4. **Status.** **Status** is open to the whole room. Each name has one label: Unknown, Traitor (only after they are banished as a Traitor), Faithful (only after they are banished as a Faithful), or Faithful (murdered). On each name the host has **Banished**, **Murdered**, and **Undo**. Banished reveals the real pick. Murdered always shows Faithful (murdered). Undo clears that label and keeps the private Traitor pick.
 5. **Voting.** **Open vote** lets every alive player in the game click one other alive player. After they click, they see "Your vote is locked in". **Reveal vote** shows the tally to everyone and banishes whoever is ahead, which updates their label to Traitor or Faithful. A tie is shown and is not banished until the host picks one of the tied names.
-6. **Clues.** One box at the bottom of Party. The host adds lines and presses **Save**. The text stays for the game. Everyone can read it on Status. The editor stays on Party.
+6. **Pass the parcel.** With at least two people inside the circle, **Pass the parcel**. It keeps moving for 20 to 35 seconds and stops on someone there. Their next vote counts as 2, and that bonus is used up when the vote is revealed.
+7. **Clues.** One box at the bottom of Party. The host adds lines and presses **Save**. The text stays for the game. Everyone can read it on Status. The editor stays on Party.
 
-The gold circle, the stairs, the fenced hangouts, the wine, the tinsel, and the seven Who Am I rooms stay as they are. The pillar still shows a question mark, and **E** still opens that room's name on that person's screen only. The lectern still starts the Who Am I clock. Pass the parcel and the Who Am I editor are not on Party. Presents are still found by walking up and pressing **E**, and the tally stays in the corner.
+The gold circle, the stairs, the fenced hangouts, the wine, the tinsel, and the seven Who Am I rooms stay as they are. The pillar still shows a question mark, and **E** still opens that room's name on that person's screen only. The lectern still starts the Who Am I clock. Who Am I is not on Party. Presents are still found by walking up and pressing **E**, and the tally stays in the corner.
 
 ## The arcade
 
