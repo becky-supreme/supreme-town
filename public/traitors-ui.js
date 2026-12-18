@@ -254,7 +254,10 @@ export function createPartyUI({ send, getMe, getPlayers, atTable }) {
 
     if (!view.host) { body.innerHTML = ''; return; }
     const parcel = '<button type="button" class="big" id="partyParcel">Pass the parcel</button>';
-    const bits = ['<button type="button" class="big primary" id="partyNew">Start New Game</button>'];
+    const bits = [
+      '<button type="button" class="big primary" id="partyNew">Start New Game</button>',
+      '<button type="button" class="big" id="partySummon">Summon to the Round Table</button>',
+    ];
     if (game?.on) {
       bits.push(`<p class="count">Traitors: ${game.traitorCount}/2</p>`);
       if (!game.players.length) bits.push('<p>Walk into the circle to join.</p>');
@@ -280,6 +283,7 @@ export function createPartyUI({ send, getMe, getPlayers, atTable }) {
     } else bits.push(parcel);
     body.innerHTML = bits.join('');
     body.querySelector('#partyNew')?.addEventListener('click', () => send({ t: 'traitors', op: 'new-game' }));
+    body.querySelector('#partySummon')?.addEventListener('click', () => send({ t: 'traitors', op: 'summon' }));
     body.querySelectorAll('[data-traitor]').forEach((b) => { b.onclick = () => send({ t: 'traitors', op: 'toggle-traitor', key: b.dataset.traitor }); });
     body.querySelectorAll('[data-banish]').forEach((b) => { b.onclick = () => send({ t: 'traitors', op: 'banish', key: b.dataset.banish }); });
     body.querySelectorAll('[data-murder]').forEach((b) => { b.onclick = () => send({ t: 'traitors', op: 'murder', key: b.dataset.murder }); });

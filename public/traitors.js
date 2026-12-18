@@ -555,31 +555,27 @@ export function createParty({
       };
       return ok();
     },
-    // Seats are free Round Table chairs. Anyone the host has marked out stands
-    // just outside the circle, close enough to watch and not close enough to vote.
-    summon(host, people, seats, spectators) {
+    // Seats everyone at a free Round Table chair. Someone already in a chair stays
+    // there. Being seated does not change a Traitor pick, a vote, or a status.
+    summon(host, people, seats) {
       if (!host) return fail('Only the host can do that.');
-      const playing = people.filter((p) => hasRole(state, p));
-      if (!playing.length) return fail('Give someone a Faithful or Traitor role first.');
-      const watchers = playing.filter((p) => state.out[p.key]);
-      const sitters = playing.filter((p) => !state.out[p.key]);
-      const moving = new Set(playing.map((p) => p.id));
-      const occupied = new Set(people.filter((p) => !moving.has(p.id)).map((p) => `${Math.floor(p.x)},${Math.floor(p.y)}`));
-      const freeSeats = (seats || []).filter((s) => atRoundTable(s.x + 0.5, s.y + 0.5) && !occupied.has(`${s.x},${s.y}`));
-      if (freeSeats.length < sitters.length) return fail('Not enough free chairs at the Round Table.');
-      const freeWatch = (spectators || []).filter((s) => {
-        const x = s.x + 0.5, y = s.y + 0.5;
-        return !occupied.has(`${s.x},${s.y}`) && !atRoundTable(x, y);
-      });
-      if (watchers.length && freeWatch.length < watchers.length) return fail('There is nowhere beside the table for them to stand.');
-      const moves = [];
-      sitters.forEach((p, i) => {
-        const s = freeSeats[i];
-        moves.push({ id: p.id, x: s.x + 0.5, y: s.y + 0.5, f: s.face || 'y+', kind: 'seat' });
-      });
-      watchers.forEach((p, i) => {
-        const s = freeWatch[i];
-        moves.push({ id: p.id, x: s.x + 0.5, y: s.y + 0.5, f: s.face || 'y-', kind: 'spectator' });
+      if (!people?.length) return fail('Nobody is here.');
+      const chairs = new Map();
+      for (const s of seats || []) {
+        if (atRoundTable(s.x + 0.5, s.y + 0.5)) chairs.set(`${s.x},${s.y}`, s);
+      }
+      const taken = new Set();
+      const coming = [];
+      for (const p of people) {
+        const tile = `${Math.floor(p.x)},${Math.floor(p.y)}`;
+        if (chairs.has(tile) && !taken.has(tile)) taken.add(tile);
+        else coming.push(p);
+      }
+      const free = [...chairs.values()].filter((s) => !taken.has(`${s.x},${s.y}`));
+      if (free.length < coming.length) return fail('Not enough free chairs at the Round Table.');
+      const moves = coming.map((p, i) => {
+        const s = free[i];
+        return { id: p.id, x: s.x + 0.5, y: s.y + 0.5, f: s.face || 'y+', kind: 'seat' };
       });
       state.notice = { text: 'The Round Table is called', at: ++noticeSeq };
       return ok({ moves });
