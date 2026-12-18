@@ -383,6 +383,7 @@ export function createParty({
       if (!state.game) return fail('Start a game first.');
       if (state.game.vote?.open) return fail('A vote is already open.');
       if (state.game.vote?.tie?.length) return fail('Choose who is banished from the tie.');
+      if (state.parcel?.running) return fail('Wait for the parcel to stop.');
       const alive = (people || []).filter((p) => isAlive(p.key));
       if (alive.length < 2) return fail('Need at least two players still in.');
       state.game.vote = { open: true, ballots: {}, tally: null, tie: null };
@@ -413,9 +414,11 @@ export function createParty({
       }
       if (!vote.open) return fail('No vote is open.');
       if (!Object.keys(vote.ballots).length) return fail('Nobody has voted yet.');
-      const rows = tallyVotes(vote.ballots, null);
+      const rows = tallyVotes(vote.ballots, state.doubleKey);
       vote.open = false;
       vote.tally = rows;
+      state.doubleKey = null;
+      if (state.parcel && !state.parcel.running) state.parcel = null;
       const topVotes = rows[0].votes;
       const top = rows.filter((row) => row.votes === topVotes).map((row) => row.id);
       if (top.length > 1) {
@@ -514,7 +517,7 @@ export function createParty({
     },
     startParcel(host, people) {
       if (!host) return fail('Only the host can do that.');
-      if (state.vote?.open) return fail('Close the vote first.');
+      if (state.vote?.open || state.game?.vote?.open) return fail('Close the vote first.');
       if (state.parcel?.running) return fail('The parcel is already going round.');
       const here = seated(people);
       if (here.length < 2) return fail('At least two people need to be inside the Round Table circle.');
